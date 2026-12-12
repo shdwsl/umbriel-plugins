@@ -232,7 +232,7 @@ local function render()
       align = "stretch",
     }, {
       ui.label({ text = "Провайдеры в виджете", fontSize = 12, fontWeight = "bold", color = "on_surface" }),
-      providerToggleRow("Codex (ChatGPT / OpenCode)", draft.enable_codex, "onToggleCodex"),
+      providerToggleRow("Codex (ChatGPT / pi)", draft.enable_codex, "onToggleCodex"),
       providerToggleRow("Synthetic (synthetic.new)", draft.enable_synthetic, "onToggleSynthetic"),
       providerToggleRow("Google AI Pro (agy)", draft.enable_google, "onToggleGoogle"),
       providerToggleRow("OpenRouter", draft.enable_openrouter, "onToggleOpenRouter"),

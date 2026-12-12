@@ -23,8 +23,8 @@
       "description": "Как часто обновлять лимиты всех включённых провайдеров."
     },
     "enable_codex": {
-      "label": "Codex (ChatGPT / OpenCode)",
-      "description": "Показывать оставшиеся лимиты Codex через активную сессию OpenCode."
+      "label": "Codex (ChatGPT / pi)",
+      "description": "Показывать оставшиеся лимиты Codex через OAuth-сессию pi (~/.pi/agent/auth.json)."
     },
     "enable_synthetic": {
       "label": "Synthetic (synthetic.new)",

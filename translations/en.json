@@ -23,8 +23,8 @@
       "description": "How often to poll all enabled AI providers."
     },
     "enable_codex": {
-      "label": "Codex (ChatGPT / OpenCode)",
-      "description": "Display remaining Codex limits via active OpenCode session."
+      "label": "Codex (ChatGPT / pi)",
+      "description": "Display remaining Codex limits via pi OAuth session (~/.pi/agent/auth.json)."
     },
     "enable_synthetic": {
       "label": "Synthetic (synthetic.new)",

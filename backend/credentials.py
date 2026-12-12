@@ -11,9 +11,11 @@ import shutil
 import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Mapping, Optional
 
 MAX_EXPORT_BYTES = 1024 * 1024
+PI_AUTH_PATH = Path.home() / ".pi" / "agent" / "auth.json"
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,65 @@ def credentials_from_opencode_export(data: bytes) -> Credentials:
             expires_at=expires_at,
         )
     return Credentials()
+
+
+def credentials_from_pi_auth(data: bytes) -> Credentials:
+    """Parse Codex/OpenAI OAuth credentials from ~/.pi/agent/auth.json."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except Exception:
+        return Credentials()
+    if not isinstance(doc, dict):
+        return Credentials()
+    for provider_key in ("openai-codex", "openai"):
+        entry = doc.get(provider_key)
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("type") != "oauth":
+            continue
+        access = str(entry.get("access") or "")
+        if not access:
+            continue
+        claims = jwt_claims(access)
+        account_id = str(entry.get("accountId") or "")
+        if not account_id:
+            account_id = _account_from_claims(claims)
+        identity = account_id or provider_key
+        expires_at = 0
+        raw_exp = claims.get("exp")
+        if isinstance(raw_exp, (int, float)):
+            expires_at = int(raw_exp)
+        if expires_at == 0:
+            raw_expires = entry.get("expires")
+            if isinstance(raw_expires, (int, float)):
+                expires_at = int(raw_expires) // 1000
+        if not _safe_header(access) or not _safe_header(account_id):
+            return Credentials()
+        # Deliberately do not retain pi's shared refresh token.
+        return Credentials(
+            access=access,
+            refresh="",
+            account_id=account_id,
+            identity=identity,
+            expires_at=expires_at,
+        )
+    return Credentials()
+
+
+def load_pi_codex_credentials(path: Optional[Path] = None) -> tuple[Credentials, str]:
+    auth_path = path or PI_AUTH_PATH
+    if not auth_path.is_file():
+        return Credentials(), "Файл ~/.pi/agent/auth.json не найден. Выполните вход в pi."
+    try:
+        raw = auth_path.read_bytes()
+    except OSError:
+        return Credentials(), "Не удалось прочитать ~/.pi/agent/auth.json."
+    if len(raw) > MAX_EXPORT_BYTES:
+        return Credentials(), "Файл ~/.pi/agent/auth.json слишком большой."
+    creds = credentials_from_pi_auth(raw)
+    if not creds.valid:
+        return Credentials(), "Нет активной OAuth-сессии OpenAI в pi (~/.pi/agent/auth.json)."
+    return creds, ""
 
 
 def is_valid_api_key(key: str) -> bool:

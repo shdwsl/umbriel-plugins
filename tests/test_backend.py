@@ -16,6 +16,7 @@ from pathlib import Path
 
 from backend.credentials import (
     credentials_from_opencode_export,
+    credentials_from_pi_auth,
     is_valid_api_key,
     synthetic_api_key_from_export,
 )
@@ -359,6 +360,33 @@ class CredentialsTests(unittest.TestCase):
         self.assertEqual(creds.access, "tok.abc.sig")
         self.assertEqual(creds.refresh, "")  # refresh token deliberately not retained
         self.assertEqual(creds.account_id, "chatgpt-acc-1")
+
+    def test_pi_auth_parsing(self) -> None:
+        claims = base64.urlsafe_b64encode(
+            json.dumps(
+                {
+                    "exp": 1800000000,
+                    "https://api.openai.com/auth": {"chatgpt_account_id": "pi-acc-42"},
+                }
+            ).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        fake_jwt = f"hdr.{claims}.sig"
+        payload = json.dumps(
+            {
+                "openai": {
+                    "type": "oauth",
+                    "access": fake_jwt,
+                    "refresh": "secret-pi-refresh",
+                    "expires": 1800000000000,
+                }
+            }
+        ).encode("utf-8")
+        creds = credentials_from_pi_auth(payload)
+        self.assertTrue(creds.valid)
+        self.assertEqual(creds.access, fake_jwt)
+        self.assertEqual(creds.refresh, "")
+        self.assertEqual(creds.account_id, "pi-acc-42")
+        self.assertEqual(creds.expires_at, 1800000000)
 
     def test_synthetic_export_and_key_validation(self) -> None:
         payload = json.dumps(

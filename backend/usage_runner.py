@@ -22,9 +22,9 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.credentials import (
-    credentials_from_opencode_export,
     export_opencode,
     is_valid_api_key,
+    load_pi_codex_credentials,
     synthetic_api_key_from_export,
 )
 from backend.providers import (
@@ -74,17 +74,9 @@ def _load_proxy(
 
 
 def _fetch_codex(proxy: ProxySettings, password: str) -> dict[str, Any]:
-    raw, err = export_opencode("openai")
-    if err or raw is None:
-        return {"provider": "codex", "title": "Codex", "ok": False, "error": err}
-    creds = credentials_from_opencode_export(raw)
-    if not creds.valid:
-        return {
-            "provider": "codex",
-            "title": "Codex",
-            "ok": False,
-            "error": "Нет активной OAuth-сессии OpenAI в OpenCode. Выполните /connect.",
-        }
+    creds, err = load_pi_codex_credentials()
+    if err or not creds.valid:
+        return {"provider": "codex", "title": "Codex", "ok": False, "error": err or "Нет сессии OpenAI в pi."}
     transport = ProxyTransport()
     if not transport.configure(proxy, password):
         return {
@@ -97,6 +89,13 @@ def _fetch_codex(proxy: ProxySettings, password: str) -> dict[str, Any]:
     if creds.account_id:
         headers["ChatGPT-Account-Id"] = creds.account_id
     resp = transport.send(CODEX_USAGE_URL, headers=headers)
+    if not resp.error and resp.status == 401:
+        return {
+            "provider": "codex",
+            "title": "Codex",
+            "ok": False,
+            "error": "Сессия OpenAI в pi истекла. Обновите вход в pi.",
+        }
     err = response_error(resp)
     if err:
         return {"provider": "codex", "title": "Codex", "ok": False, "error": err}
