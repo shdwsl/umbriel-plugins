@@ -1,0 +1,176 @@
+id = "shdwsl/umbriel-bluetooth-status"
+name = "Bluetooth Status"
+version = "0.1.0"
+plugin_api = 55
+author = "shdwsl"
+license = "MIT"
+icon = "bluetooth"
+description = "Desktop widget with iOS-style battery rings for connected Bluetooth devices."
+tags = ["desktop", "bluetooth", "battery", "utility"]
+dependencies = []
+
+# ── Polling ──
+
+[[setting]]
+key = "refresh_seconds"
+type = "int"
+label_key = "settings.refresh_seconds.label"
+description_key = "settings.refresh_seconds.description"
+default = 15
+min = 5
+max = 300
+step = 5
+
+# ── Entries ──
+
+[[desktop_widget]]
+id = "devices"
+entry = "desktop.luau"
+
+  [[desktop_widget.setting]]
+  key = "show_title"
+  type = "bool"
+  label_key = "settings.show_title.label"
+  description_key = "settings.show_title.description"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "show_names"
+  type = "bool"
+  label_key = "settings.show_names.label"
+  description_key = "settings.show_names.description"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "show_without_battery"
+  type = "bool"
+  label_key = "settings.show_without_battery.label"
+  description_key = "settings.show_without_battery.description"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "hide_when_empty"
+  type = "bool"
+  label_key = "settings.hide_when_empty.label"
+  description_key = "settings.hide_when_empty.description"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "ring_size"
+  type = "int"
+  label_key = "settings.ring_size.label"
+  description_key = "settings.ring_size.description"
+  default = 64
+  min = 32
+  max = 200
+  step = 4
+
+  [[desktop_widget.setting]]
+  key = "ring_thickness"
+  type = "int"
+  label_key = "settings.ring_thickness.label"
+  description_key = "settings.ring_thickness.description"
+  default = 5
+  min = 1
+  max = 24
+
+  [[desktop_widget.setting]]
+  key = "icon_size"
+  type = "int"
+  label_key = "settings.icon_size.label"
+  description_key = "settings.icon_size.description"
+  default = 26
+  min = 10
+  max = 96
+  step = 2
+
+  [[desktop_widget.setting]]
+  key = "percent_size"
+  type = "int"
+  label_key = "settings.percent_size.label"
+  description_key = "settings.percent_size.description"
+  default = 15
+  min = 8
+  max = 48
+
+  [[desktop_widget.setting]]
+  key = "name_size"
+  type = "int"
+  label_key = "settings.name_size.label"
+  description_key = "settings.name_size.description"
+  default = 11
+  min = 8
+  max = 28
+
+  [[desktop_widget.setting]]
+  key = "low_threshold"
+  type = "int"
+  label_key = "settings.low_threshold.label"
+  description_key = "settings.low_threshold.description"
+  default = 20
+  min = 0
+  max = 100
+  step = 5
+
+  [[desktop_widget.setting]]
+  key = "color"
+  type = "color"
+  label_key = "settings.color.label"
+  description_key = "settings.color.description"
+  default = "primary"
+
+  [[desktop_widget.setting]]
+  key = "low_color"
+  type = "color"
+  label_key = "settings.low_color.label"
+  description_key = "settings.low_color.description"
+  default = "error"
+
+  [[desktop_widget.setting]]
+  key = "track_color"
+  type = "color"
+  label_key = "settings.track_color.label"
+  description_key = "settings.track_color.description"
+  default = "surface_container_highest"
+
+  [[desktop_widget.setting]]
+  key = "icon_color"
+  type = "color"
+  label_key = "settings.icon_color.label"
+  description_key = "settings.icon_color.description"
+  default = "on_surface"
+
+  [[desktop_widget.setting]]
+  key = "sort"
+  type = "select"
+  label_key = "settings.sort.label"
+  description_key = "settings.sort.description"
+  default = "kind"
+
+    [[desktop_widget.setting.options]]
+    value = "kind"
+    label_key = "settings.sort.kind"
+
+    [[desktop_widget.setting.options]]
+    value = "battery"
+    label_key = "settings.sort.battery"
+
+    [[desktop_widget.setting.options]]
+    value = "name"
+    label_key = "settings.sort.name"
+
+  [[desktop_widget.setting]]
+  key = "max_devices"
+  type = "int"
+  label_key = "settings.max_devices.label"
+  description_key = "settings.max_devices.description"
+  default = 0
+  min = 0
+  max = 16
+
+  [[desktop_widget.setting]]
+  key = "include_usb_peripherals"
+  type = "bool"
+  label_key = "settings.include_usb_peripherals.label"
+  description_key = "settings.include_usb_peripherals.description"
+  default = false
