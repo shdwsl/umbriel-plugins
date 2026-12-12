@@ -38,6 +38,14 @@
       "label": "OpenRouter",
       "description": "Display remaining OpenRouter credits (requires Management Key in KWallet)."
     },
+    "widget_width": {
+      "label": "Content Width (px)",
+      "description": "Base width for bars and labels inside the widget."
+    },
+    "font_size": {
+      "label": "Font Size (px)",
+      "description": "Base font size for labels and percentages."
+    },
     "compact": {
       "label": "Compact Mode",
       "description": "Use tighter spacing and smaller font sizes."

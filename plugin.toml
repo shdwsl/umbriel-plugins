@@ -99,6 +99,24 @@ id = "desktop"
 entry = "desktop.luau"
 
   [[desktop_widget.setting]]
+  key = "widget_width"
+  type = "int"
+  label_key = "settings.widget_width.label"
+  description_key = "settings.widget_width.description"
+  default = 260
+  min = 180
+  max = 520
+
+  [[desktop_widget.setting]]
+  key = "font_size"
+  type = "int"
+  label_key = "settings.font_size.label"
+  description_key = "settings.font_size.description"
+  default = 13
+  min = 10
+  max = 18
+
+  [[desktop_widget.setting]]
   key = "compact"
   type = "bool"
   label_key = "settings.compact.label"

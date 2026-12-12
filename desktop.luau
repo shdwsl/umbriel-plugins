@@ -1,5 +1,5 @@
 --!nonstrict
--- Minimal, adaptive desktop widget showing remaining limits for all enabled
+-- Minimal, crisp desktop widget showing remaining limits for all enabled
 -- AI providers in one clean view:
 --   - Subscription providers (Codex, Synthetic, Google AI Pro): label + % + progress bar
 --   - OpenRouter: just the dollar balance
@@ -15,8 +15,22 @@ local snapshot = noctalia.state.get(STATE_SNAPSHOT) or {
   providers = {},
 }
 
-local compact = noctalia.getConfig("compact") == true
-local showDetails = noctalia.getConfig("show_details") == true
+local function clamp(val, lo, hi)
+  return math.max(lo, math.min(hi, val))
+end
+
+local function readViewSettings()
+  local w = clamp(math.floor(tonumber(noctalia.getConfig("widget_width")) or 260), 180, 520)
+  local fs = clamp(math.floor(tonumber(noctalia.getConfig("font_size")) or 13), 10, 18)
+  local compact = noctalia.getConfig("compact") == true
+  local showDetails = noctalia.getConfig("show_details") == true
+  return {
+    width = w,
+    fontSize = compact and math.max(10, fs - 1) or fs,
+    compact = compact,
+    showDetails = showDetails,
+  }
+end
 
 local function remainingColor(pct, stale)
   if stale then
@@ -77,121 +91,134 @@ local function shortLabel(provId, rawLabel)
   return label
 end
 
-local function renderBarRow(provId, win, stale)
+local function renderBarRow(provId, win, stale, cfg)
   local rem = tonumber(win.remaining) or 0
-  local progress = math.max(0, math.min(1, rem / 100.0))
+  local progress = clamp(rem / 100.0, 0, 1)
   local color = remainingColor(rem, stale)
-  local fontSize = compact and 11 or 12
+  local fs = cfg.fontSize
 
   local rightItems = {}
-  if showDetails then
+  if cfg.showDetails then
     local resetStr = shortReset(win)
     if resetStr ~= "" then
       table.insert(rightItems, ui.label({
         text = resetStr,
-        fontSize = compact and 9 or 10,
+        fontSize = math.max(9, fs - 2),
         color = "on_surface_variant",
+        maxLines = 1,
       }))
     end
   end
   table.insert(rightItems, ui.label({
     text = formatRemaining(win, stale),
-    fontSize = fontSize,
+    fontSize = fs,
     fontWeight = "bold",
     color = color,
+    maxLines = 1,
   }))
 
-  return ui.column({ gap = compact and 2 or 3, align = "stretch" }, {
-    ui.row({ align = "center", justify = "space_between", gap = 6 }, {
+  return ui.column({ width = cfg.width, gap = cfg.compact and 3 or 4, align = "stretch" }, {
+    ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 6 }, {
       ui.label({
         text = shortLabel(provId, win.label),
-        fontSize = fontSize,
+        fontSize = fs,
         color = "on_surface",
+        maxWidth = cfg.width - 70,
+        maxLines = 1,
         flexGrow = 1,
       }),
       ui.row({ gap = 6, align = "center" }, rightItems),
     }),
     ui.progress({
+      width = cfg.width,
       progress = progress,
       fill = color,
-      height = compact and 4 or 5,
+      track = "surface_container_highest",
+      height = cfg.compact and 5 or 6,
       radius = 3,
     }),
   })
 end
 
-local function renderOpenRouterRow(prov)
+local function renderOpenRouterRow(prov, cfg)
   local stale = prov.stale == true
   local windows = type(prov.windows) == "table" and prov.windows or {}
   local win = windows[1]
-  local fontSize = compact and 12 or 13
+  local fs = cfg.fontSize
 
   if win then
-    local valueText = formatRemaining(win, stale)
-    return ui.row({ align = "center", justify = "space_between", gap = 8 }, {
+    return ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 8 }, {
       ui.label({
         text = "OpenRouter",
-        fontSize = fontSize,
+        fontSize = fs,
         fontWeight = "bold",
         color = "on_surface",
+        maxLines = 1,
         flexGrow = 1,
       }),
       ui.label({
-        text = valueText,
-        fontSize = compact and 13 or 14,
+        text = formatRemaining(win, stale),
+        fontSize = fs + 2,
         fontWeight = "bold",
         color = stale and "on_surface_variant" or "primary",
+        maxLines = 1,
       }),
     })
   end
 
-  return ui.row({ align = "center", justify = "space_between", gap = 8 }, {
+  return ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 8 }, {
     ui.label({
       text = "OpenRouter",
-      fontSize = fontSize,
+      fontSize = fs,
       fontWeight = "bold",
       color = "on_surface",
+      maxLines = 1,
     }),
     ui.label({
       text = tostring(prov.error or "—"),
-      fontSize = 10,
+      fontSize = math.max(10, fs - 2),
       color = "error",
+      maxWidth = cfg.width - 100,
+      maxLines = 1,
     }),
   })
 end
 
-local function renderProvider(prov)
+local function renderProvider(prov, cfg)
   local provId = tostring(prov.provider or "")
   if provId == "openrouter" then
-    return renderOpenRouterRow(prov)
+    return renderOpenRouterRow(prov, cfg)
   end
 
   local stale = prov.stale == true
   local windows = type(prov.windows) == "table" and prov.windows or {}
+  local fs = cfg.fontSize
+
   local headerChildren = {
     ui.label({
       text = tostring(prov.title or provId),
-      fontSize = compact and 11 or 12,
+      fontSize = math.max(10, fs - 1),
       fontWeight = "bold",
       color = "on_surface_variant",
+      maxLines = 1,
       flexGrow = 1,
     }),
   }
   if stale then
     table.insert(headerChildren, ui.label({
       text = "~",
-      fontSize = 11,
+      fontSize = fs,
       fontWeight = "bold",
       color = "error",
     }))
   end
 
   local body = {
-    ui.row({ align = "center", justify = "space_between", gap = 6 }, headerChildren),
+    ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 6 }, headerChildren),
   }
 
   for _, win in ipairs(windows) do
-    table.insert(body, renderBarRow(provId, win, stale))
+    table.insert(body, renderBarRow(provId, win, stale, cfg))
   end
 
   if #windows == 0 then
@@ -200,39 +227,49 @@ local function renderProvider(prov)
       or (type(prov.message) == "string" and prov.message ~= "" and prov.message or "Нет данных")
     table.insert(body, ui.label({
       text = errText,
-      fontSize = 10,
+      fontSize = math.max(10, fs - 2),
       color = "error",
+      maxWidth = cfg.width,
+      maxLines = 2,
     }))
   end
 
-  return ui.column({ gap = compact and 4 or 6, align = "stretch" }, body)
+  return ui.column({ width = cfg.width, gap = cfg.compact and 5 or 7, align = "stretch" }, body)
 end
 
-local function divider()
-  return ui.box({ height = 1, fill = "outline_variant/0.35" })
+local function divider(width)
+  return ui.box({ width = width, height = 1, fill = "outline_variant/0.35" })
 end
 
 local function render()
+  local cfg = readViewSettings()
+  local fs = cfg.fontSize
   local updatedAt = tonumber(snapshot.updatedAt) or 0
   local statusText = snapshot.busy
     and "…"
     or (updatedAt > 0 and os.date("%H:%M", updatedAt) or "")
 
+  local titleGroup = {
+    ui.label({
+      text = "AI Лимиты",
+      fontSize = fs + 1,
+      fontWeight = "bold",
+      color = "on_surface",
+      maxLines = 1,
+    }),
+  }
+  if statusText ~= "" then
+    table.insert(titleGroup, ui.label({
+      text = statusText,
+      fontSize = math.max(10, fs - 2),
+      color = "on_surface_variant",
+      maxLines = 1,
+    }))
+  end
+
   local rows = {
-    ui.row({ align = "center", justify = "space_between", gap = 6 }, {
-      ui.row({ gap = 6, align = "center", flexGrow = 1 }, {
-        ui.label({
-          text = "AI Лимиты",
-          fontSize = compact and 13 or 14,
-          fontWeight = "bold",
-          color = "on_surface",
-        }),
-        statusText ~= "" and ui.label({
-          text = statusText,
-          fontSize = 10,
-          color = "on_surface_variant",
-        }) or ui.label({ text = "", fontSize = 10 }),
-      }),
+    ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 6 }, {
+      ui.row({ gap = 6, align = "center", flexGrow = 1 }, titleGroup),
       ui.row({ gap = 2, align = "center" }, {
         ui.button({
           glyph = "key",
@@ -253,6 +290,7 @@ local function render()
 
   if type(snapshot.proxyError) == "string" and snapshot.proxyError ~= "" then
     table.insert(rows, ui.column({
+      width = cfg.width,
       fill = "error_container",
       radius = 6,
       padding = 6,
@@ -260,8 +298,10 @@ local function render()
     }, {
       ui.label({
         text = snapshot.proxyError,
-        fontSize = 10,
+        fontSize = math.max(10, fs - 2),
         color = "on_error_container",
+        maxWidth = cfg.width - 12,
+        maxLines = 2,
       }),
     }))
   end
@@ -270,22 +310,23 @@ local function render()
   if #providers == 0 and (snapshot.proxyError == nil or snapshot.proxyError == "") then
     table.insert(rows, ui.label({
       text = snapshot.busy and "Загрузка…" or "Настройте прокси (иконка ключа)",
-      fontSize = 11,
+      fontSize = fs - 1,
       color = "on_surface_variant",
+      maxWidth = cfg.width,
+      maxLines = 2,
     }))
   else
     for i, prov in ipairs(providers) do
       if i > 1 then
-        table.insert(rows, divider())
+        table.insert(rows, divider(cfg.width))
       end
-      table.insert(rows, renderProvider(prov))
+      table.insert(rows, renderProvider(prov, cfg))
     end
   end
 
-  -- No fixed width: flexGrow = 1 + align = "stretch" adapts to any widget size.
   desktopWidget.render(ui.column({
-    flexGrow = 1,
-    gap = compact and 6 or 8,
+    width = cfg.width,
+    gap = cfg.compact and 7 or 9,
     align = "stretch",
   }, rows))
 end
@@ -298,8 +339,6 @@ noctalia.state.watch(STATE_SNAPSHOT, function(value)
 end)
 
 function onConfigChanged()
-  compact = noctalia.getConfig("compact") == true
-  showDetails = noctalia.getConfig("show_details") == true
   render()
 end
 

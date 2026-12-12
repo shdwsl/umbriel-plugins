@@ -38,6 +38,14 @@
       "label": "OpenRouter",
       "description": "Показывать остаток кредитов OpenRouter (требуется Management Key в KWallet)."
     },
+    "widget_width": {
+      "label": "Ширина контента (px)",
+      "description": "Базовая ширина шкал и текста внутри виджета."
+    },
+    "font_size": {
+      "label": "Размер шрифта (px)",
+      "description": "Базовый размер шрифта подписей и процентов."
+    },
     "compact": {
       "label": "Компактный режим",
       "description": "Уменьшить отступы и размер шрифта в виджете."
