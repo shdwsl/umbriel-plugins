@@ -172,15 +172,15 @@ local function renderProviderCard(prov)
     }))
   end
 
-  return ui.box({
+  return ui.column({
     fill = "surface_container",
     border = "outline_variant",
     borderWidth = 1,
     radius = 10,
     padding = compact and 8 or 10,
-  }, {
-    ui.column({ gap = compact and 6 or 8, align = "stretch" }, body),
-  })
+    gap = compact and 6 or 8,
+    align = "stretch",
+  }, body)
 end
 
 local function render()
@@ -222,10 +222,11 @@ local function render()
   }
 
   if type(snapshot.proxyError) == "string" and snapshot.proxyError ~= "" then
-    table.insert(rows, ui.box({
+    table.insert(rows, ui.column({
       fill = "error_container",
       radius = 8,
       padding = 8,
+      align = "stretch",
     }, {
       ui.label({
         text = snapshot.proxyError,
@@ -259,16 +260,11 @@ local function render()
     color = "on_surface_variant",
   }))
 
-  desktopWidget.render(ui.box({
+  desktopWidget.render(ui.column({
     width = compact and 300 or 340,
-    padding = compact and 10 or 12,
-    radius = 14,
-    fill = "surface",
-    border = "outline_variant",
-    borderWidth = 1,
-  }, {
-    ui.column({ gap = compact and 8 or 10, align = "stretch" }, rows),
-  }))
+    gap = compact and 8 or 10,
+    align = "stretch",
+  }, rows))
 end
 
 noctalia.state.watch(STATE_SNAPSHOT, function(value)

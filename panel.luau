@@ -52,15 +52,15 @@ local function render()
   end
 
   local body = {
-    ui.box({
+    ui.column({
       fill = "surface_container",
       radius = 8,
       padding = 10,
+      gap = 4,
+      align = "stretch",
     }, {
-      ui.column({ gap = 4, align = "stretch" }, {
-        ui.label({ text = "Текущий прокси", fontSize = 11, color = "on_surface_variant" }),
-        ui.label({ text = proxySummary(), fontSize = 12, fontWeight = "medium", color = "on_surface" }),
-      }),
+      ui.label({ text = "Текущий прокси", fontSize = 11, color = "on_surface_variant" }),
+      ui.label({ text = proxySummary(), fontSize = 12, fontWeight = "medium", color = "on_surface" }),
     }),
 
     section("Проверка прокси (без прямого подключения)", ui.row({ gap = 8, align = "center" }, {
@@ -119,10 +119,11 @@ local function render()
   }
 
   if type(status.message) == "string" and status.message ~= "" then
-    table.insert(body, ui.box({
+    table.insert(body, ui.column({
       fill = status.ok and "surface_container" or "error_container",
       radius = 8,
       padding = 8,
+      align = "stretch",
     }, {
       ui.label({
         text = status.message,
