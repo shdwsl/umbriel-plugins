@@ -6,11 +6,22 @@
 
 local STATE_SNAPSHOT = "llm_usage.snapshot"
 local STATE_PANEL_STATUS = "llm_usage.panel_status"
+local STATE_CODEX_AUTH = "llm_usage.codex_auth"
 local STATE_CONFIG = "llm_usage.config"
 local STATE_CMD = "llm_usage.cmd"
 
 local busy = false
 local actionBusy = false
+local codexAuth = {
+  authorizing = false,
+  userCode = "",
+  deviceAuthId = "",
+  url = "",
+  pollSeconds = 5,
+  deadline = 0,
+  polling = false,
+  message = "",
+}
 local lastProviders = {}
 local currentSnapshot = {
   busy = false,
@@ -190,6 +201,15 @@ local function publishPanelStatus(isBusy, ok, message)
   })
 end
 
+local function publishCodexAuth()
+  noctalia.state.set(STATE_CODEX_AUTH, {
+    authorizing = codexAuth.authorizing,
+    userCode = codexAuth.userCode,
+    url = codexAuth.url,
+    message = codexAuth.message,
+  })
+end
+
 local function runRunner(payloadTable, timeoutSec, callback)
   local scriptPath = pluginDir() .. "/backend/usage_runner.py"
   local jsonPayload = noctalia.json.encode(payloadTable)
@@ -285,11 +305,27 @@ local function mergeProviderResults(incomingProviders)
 end
 
 local function applyInterval()
+  if codexAuth.authorizing then
+    noctalia.setUpdateInterval(math.max(5, codexAuth.pollSeconds) * 1000)
+    return
+  end
   local minutes = tonumber(settings.refresh_minutes) or 5
   if minutes < 1 then
     minutes = 1
   end
   noctalia.setUpdateInterval(math.floor(minutes) * 60 * 1000)
+end
+
+local function cancelCodexAuth(message)
+  codexAuth.authorizing = false
+  codexAuth.userCode = ""
+  codexAuth.deviceAuthId = ""
+  codexAuth.url = ""
+  codexAuth.polling = false
+  codexAuth.deadline = 0
+  codexAuth.message = message or ""
+  applyInterval()
+  publishCodexAuth()
 end
 
 local function refreshAll()
@@ -389,12 +425,52 @@ local function applyIncomingSettings(incoming)
   publishSnapshot()
 end
 
+local function pollCodexDevice()
+  if not codexAuth.authorizing or codexAuth.polling then
+    return
+  end
+  if codexAuth.deadline > 0 and os.time() >= codexAuth.deadline then
+    cancelCodexAuth("")
+    publishPanelStatus(false, false, "Время входа истекло. Запросите новый код.")
+    return
+  end
+  codexAuth.polling = true
+  local req = baseRequest("codex_device_poll")
+  req.deviceAuthId = codexAuth.deviceAuthId
+  req.userCode = codexAuth.userCode
+  runRunner(req, 35, function(parsed, _code)
+    codexAuth.polling = false
+    if not codexAuth.authorizing then
+      return
+    end
+    if not parsed then
+      return
+    end
+    if parsed.ok == true and parsed.pending == true then
+      return
+    end
+    if parsed.ok == true and parsed.pending == false then
+      cancelCodexAuth("")
+      publishPanelStatus(false, true, parsed.message or "Вход в Codex выполнен.")
+      refreshAll()
+      return
+    end
+    cancelCodexAuth("")
+    publishPanelStatus(false, false, parsed.message or "Ошибка подтверждения входа Codex.")
+  end)
+end
+
 local function handleAction(cmd)
   if type(cmd) ~= "table" or type(cmd.action) ~= "string" then
     return
   end
   if cmd.action == "refresh" then
     refreshAll()
+    return
+  end
+  if cmd.action == "codex_login_cancel" then
+    cancelCodexAuth("")
+    publishPanelStatus(false, true, "Вход по коду отменён.")
     return
   end
   if cmd.action == "save_settings" then
@@ -428,8 +504,31 @@ local function handleAction(cmd)
       publishPanelStatus(false, false, "Ошибка выполнения backend.")
       return
     end
+    if cmd.action == "codex_device_start" then
+      if parsed.ok == true and type(parsed.userCode) == "string" and parsed.userCode ~= "" then
+        codexAuth.authorizing = true
+        codexAuth.userCode = parsed.userCode
+        codexAuth.deviceAuthId = tostring(parsed.deviceAuthId or "")
+        codexAuth.url = tostring(parsed.url or "https://auth.openai.com/codex/device")
+        codexAuth.pollSeconds = tonumber(parsed.pollSeconds) or 5
+        codexAuth.deadline = os.time() + 15 * 60
+        codexAuth.polling = false
+        codexAuth.message = tostring(parsed.message or "")
+        applyInterval()
+        publishCodexAuth()
+        publishPanelStatus(false, true, "Ожидание подтверждения кода в браузере…")
+      else
+        cancelCodexAuth("")
+        publishPanelStatus(false, false, parsed.message or "Не удалось получить код устройства.")
+      end
+      return
+    end
     publishPanelStatus(false, parsed.ok == true, parsed.message or "")
-    if parsed.ok == true and (cmd.action == "save_proxy_password" or cmd.action == "save_openrouter_key" or cmd.action == "clear_openrouter_key") then
+    if parsed.ok == true and (cmd.action == "save_proxy_password" or cmd.action == "save_openrouter_key" or cmd.action == "clear_openrouter_key" or cmd.action == "codex_forget_login") then
+      if cmd.action == "codex_forget_login" then
+        cancelCodexAuth("")
+        lastProviders["codex"] = nil
+      end
       refreshAll()
     end
   end)
@@ -451,7 +550,11 @@ function onConfigChanged()
 end
 
 function update()
-  refreshAll()
+  if codexAuth.authorizing then
+    pollCodexDevice()
+  else
+    refreshAll()
+  end
 end
 
 function onIpc(event, _payload)
@@ -462,5 +565,6 @@ end
 
 applyInterval()
 publishConfig()
+publishCodexAuth()
 publishPanelStatus(false, true, "")
 refreshAll()

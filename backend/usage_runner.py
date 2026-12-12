@@ -17,11 +17,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Mapping
 
+from urllib.parse import urlencode
+
 # Allow running both as `python3 backend/usage_runner.py` and `python3 -m backend.usage_runner`
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.credentials import (
+    Credentials,
+    credentials_from_token_response,
     export_opencode,
     is_valid_api_key,
     load_pi_codex_credentials,
@@ -45,6 +49,11 @@ from backend.secret_store import KWalletSecretStore, SecretStoreError
 from backend.transport import ProxyTransport, response_error
 
 OPENROUTER_KEY_ENTRY = "openrouter-api-key-v1"
+CODEX_TOKEN_ENTRY = "codex-device-tokens-v1-umbriel"
+CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+CODEX_AUTH_BASE = "https://auth.openai.com"
+CODEX_DEVICE_URL = "https://auth.openai.com/codex/device"
+CODEX_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
 AGY_TIMEOUT_SECONDS = 90.0
 AGY_MAX_BYTES = 1024 * 1024
 
@@ -73,10 +82,64 @@ def _load_proxy(
     return proxy, password, ""
 
 
-def _fetch_codex(proxy: ProxySettings, password: str) -> dict[str, Any]:
-    creds, err = load_pi_codex_credentials()
-    if err or not creds.valid:
-        return {"provider": "codex", "title": "Codex", "ok": False, "error": err or "Нет сессии OpenAI в pi."}
+def _save_codex_tokens(
+    payload: Mapping[str, Any],
+    store: KWalletSecretStore,
+    old_refresh: str = "",
+    old_account_id: str = "",
+) -> tuple[Credentials | None, str]:
+    persisted = dict(payload)
+    if old_account_id and not persisted.get("widget_account_id"):
+        persisted["widget_account_id"] = old_account_id
+    if not persisted.get("refresh_token") and old_refresh:
+        persisted["refresh_token"] = old_refresh
+    creds = credentials_from_token_response(persisted)
+    if not creds.valid or not creds.refresh or creds.expires_at <= 0:
+        return None, "Ответ не содержит полной OAuth-сессии."
+    persisted["expires_in"] = creds.expires_at - int(time.time())
+    persisted["widget_expires_at"] = creds.expires_at
+    try:
+        saved = store.write(
+            CODEX_TOKEN_ENTRY,
+            json.dumps(persisted, separators=(",", ":"), ensure_ascii=False),
+        )
+    except SecretStoreError:
+        return None, "Не удалось сохранить токены Codex в KWallet."
+    if not saved:
+        return None, "KWallet отклонил сохранение токенов Codex."
+    return creds, ""
+
+
+def _refresh_codex_token(
+    transport: ProxyTransport, creds: Credentials, store: KWalletSecretStore
+) -> tuple[Credentials | None, str]:
+    if not creds.refresh:
+        return None, "Нет refresh-токена. Выполните вход по коду заново."
+    body = json.dumps(
+        {
+            "grant_type": "refresh_token",
+            "client_id": CODEX_CLIENT_ID,
+            "refresh_token": creds.refresh,
+        },
+        separators=(",", ":"),
+    ).encode("utf-8")
+    resp = transport.send(
+        f"{CODEX_AUTH_BASE}/oauth/token",
+        body=body,
+        post=True,
+        headers={"Content-Type": "application/json"},
+    )
+    err = response_error(resp)
+    if err:
+        return None, err
+    return _save_codex_tokens(
+        _parse_json_object(resp.body), store, creds.refresh, creds.account_id
+    )
+
+
+def _fetch_codex(
+    proxy: ProxySettings, password: str, store: KWalletSecretStore
+) -> dict[str, Any]:
     transport = ProxyTransport()
     if not transport.configure(proxy, password):
         return {
@@ -85,16 +148,68 @@ def _fetch_codex(proxy: ProxySettings, password: str) -> dict[str, Any]:
             "ok": False,
             "error": "Некорректные настройки прокси.",
         }
-    headers = {"Authorization": f"Bearer {creds.access}"}
-    if creds.account_id:
-        headers["ChatGPT-Account-Id"] = creds.account_id
-    resp = transport.send(CODEX_USAGE_URL, headers=headers)
+
+    # 1. Prefer independent device-login session stored in KWallet
+    own_auth = False
+    creds = Credentials()
+    try:
+        raw_stored = (store.read(CODEX_TOKEN_ENTRY) or "").strip()
+    except SecretStoreError:
+        raw_stored = ""
+
+    if raw_stored:
+        stored_obj = _parse_json_object(raw_stored.encode("utf-8"))
+        creds = credentials_from_token_response(stored_obj)
+        if creds.valid:
+            own_auth = True
+            if creds.expires_at > 0 and creds.expires_at <= int(time.time()) + 60:
+                refreshed, ref_err = _refresh_codex_token(transport, creds, store)
+                if ref_err or refreshed is None:
+                    return {
+                        "provider": "codex",
+                        "title": "Codex",
+                        "ok": False,
+                        "error": ref_err or "Не удалось обновить токен Codex.",
+                    }
+                creds = refreshed
+
+    # 2. Fallback to pi (~/.pi/agent/auth.json) if no own KWallet session
+    if not creds.valid:
+        pi_creds, _ = load_pi_codex_credentials()
+        if pi_creds.valid:
+            creds = pi_creds
+        else:
+            return {
+                "provider": "codex",
+                "title": "Codex",
+                "ok": False,
+                "error": "Войдите по коду в панели ключа (иконка ключа).",
+            }
+
+    def do_usage(active_creds: Credentials):
+        headers = {"Authorization": f"Bearer {active_creds.access}"}
+        if active_creds.account_id:
+            headers["ChatGPT-Account-Id"] = active_creds.account_id
+        return transport.send(CODEX_USAGE_URL, headers=headers)
+
+    resp = do_usage(creds)
+    if not resp.error and resp.status == 401 and own_auth and creds.refresh:
+        refreshed, ref_err = _refresh_codex_token(transport, creds, store)
+        if ref_err or refreshed is None:
+            return {
+                "provider": "codex",
+                "title": "Codex",
+                "ok": False,
+                "error": ref_err or "Сессия истекла. Войдите по коду заново.",
+            }
+        resp = do_usage(refreshed)
+
     if not resp.error and resp.status == 401:
         return {
             "provider": "codex",
             "title": "Codex",
             "ok": False,
-            "error": "Сессия OpenAI в pi истекла. Обновите вход в pi.",
+            "error": "Сессия истекла. Войдите по коду в панели ключа.",
         }
     err = response_error(resp)
     if err:
@@ -342,7 +457,7 @@ def handle_fetch_all(request: Mapping[str, Any], store: KWalletSecretStore) -> d
 
     def run_one(name: str) -> dict[str, Any]:
         if name == "codex":
-            return _fetch_codex(proxy, password)
+            return _fetch_codex(proxy, password, store)
         if name == "synthetic":
             return _fetch_synthetic(proxy, password)
         if name == "google":
@@ -432,6 +547,119 @@ def handle_save_openrouter_key(
     return {"ok": True, "message": "Ключ OpenRouter сохранён в KWallet (KDE AI Usage)."}
 
 
+def handle_codex_device_start(
+    request: Mapping[str, Any], store: KWalletSecretStore
+) -> dict[str, Any]:
+    proxy, password, err = _load_proxy(request, store)
+    if err or proxy is None:
+        return {"ok": False, "message": err}
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {"ok": False, "message": "Некорректные настройки прокси."}
+    body = json.dumps({"client_id": CODEX_CLIENT_ID}, separators=(",", ":")).encode("utf-8")
+    resp = transport.send(
+        f"{CODEX_AUTH_BASE}/api/accounts/deviceauth/usercode",
+        body=body,
+        post=True,
+        headers={"Content-Type": "application/json"},
+    )
+    err = response_error(resp)
+    if err:
+        return {"ok": False, "message": err}
+    payload = _parse_json_object(resp.body)
+    user_code = str(payload.get("user_code") or payload.get("usercode") or "")
+    device_id = str(payload.get("device_auth_id") or "")
+    try:
+        interval = int(payload.get("interval") or 5)
+    except (TypeError, ValueError):
+        interval = 5
+    poll_seconds = max(5, min(60, interval))
+    if not user_code or not device_id:
+        return {"ok": False, "message": "Сервер не выдал код устройства."}
+    return {
+        "ok": True,
+        "userCode": user_code,
+        "deviceAuthId": device_id,
+        "pollSeconds": poll_seconds,
+        "url": CODEX_DEVICE_URL,
+        "message": f"Откройте {CODEX_DEVICE_URL} в браузере с прокси и введите код. Действует 15 минут.",
+    }
+
+
+def handle_codex_device_poll(
+    request: Mapping[str, Any], store: KWalletSecretStore
+) -> dict[str, Any]:
+    proxy, password, err = _load_proxy(request, store)
+    if err or proxy is None:
+        return {"ok": False, "pending": False, "message": err}
+    device_id = str(request.get("deviceAuthId") or "")
+    user_code = str(request.get("userCode") or "")
+    if not device_id or not user_code:
+        return {"ok": False, "pending": False, "message": "Нет данных для опроса кода."}
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {"ok": False, "pending": False, "message": "Некорректные настройки прокси."}
+    body = json.dumps(
+        {"device_auth_id": device_id, "user_code": user_code}, separators=(",", ":")
+    ).encode("utf-8")
+    resp = transport.send(
+        f"{CODEX_AUTH_BASE}/api/accounts/deviceauth/token",
+        body=body,
+        post=True,
+        headers={"Content-Type": "application/json"},
+    )
+    if not resp.error and resp.status in (403, 404):
+        return {"ok": True, "pending": True, "message": ""}
+    err = response_error(resp)
+    if err:
+        return {"ok": False, "pending": False, "message": err}
+    payload = _parse_json_object(resp.body)
+    code = str(payload.get("authorization_code") or "")
+    verifier = str(payload.get("code_verifier") or "")
+    if not code or not verifier:
+        return {
+            "ok": False,
+            "pending": False,
+            "message": "Сервер вернул некорректное подтверждение входа.",
+        }
+    form_body = urlencode(
+        {
+            "grant_type": "authorization_code",
+            "client_id": CODEX_CLIENT_ID,
+            "code": code,
+            "code_verifier": verifier,
+            "redirect_uri": CODEX_REDIRECT_URI,
+        }
+    ).encode("utf-8")
+    token_resp = transport.send(
+        f"{CODEX_AUTH_BASE}/oauth/token",
+        body=form_body,
+        post=True,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+    )
+    err = response_error(token_resp)
+    if err:
+        return {"ok": False, "pending": False, "message": err}
+    creds, save_err = _save_codex_tokens(_parse_json_object(token_resp.body), store)
+    if save_err or creds is None:
+        return {"ok": False, "pending": False, "message": save_err}
+    return {
+        "ok": True,
+        "pending": False,
+        "message": "Вход в Codex выполнен и сохранён в KWallet.",
+    }
+
+
+def handle_codex_forget_login(store: KWalletSecretStore) -> dict[str, Any]:
+    try:
+        saved = store.write(CODEX_TOKEN_ENTRY, "")
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось удалить сессию Codex из KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил удаление сессии Codex."}
+    return {"ok": True, "message": "Локальная сессия Codex удалена из KWallet."}
+
+
 def handle_clear_openrouter_key(store: KWalletSecretStore) -> dict[str, Any]:
     try:
         saved = store.write(OPENROUTER_KEY_ENTRY, "")
@@ -463,6 +691,12 @@ def main() -> int:
         result = handle_save_openrouter_key(request, store)
     elif action == "clear_openrouter_key":
         result = handle_clear_openrouter_key(store)
+    elif action == "codex_device_start":
+        result = handle_codex_device_start(request, store)
+    elif action == "codex_device_poll":
+        result = handle_codex_device_poll(request, store)
+    elif action == "codex_forget_login":
+        result = handle_codex_forget_login(store)
     else:
         result = {"ok": False, "message": f"Неизвестное действие: {action}"}
 

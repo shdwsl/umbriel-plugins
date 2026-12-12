@@ -3,6 +3,7 @@
 -- KWallet secrets (proxy password, OpenRouter Management Key), and proxy testing.
 
 local STATE_PANEL_STATUS = "llm_usage.panel_status"
+local STATE_CODEX_AUTH = "llm_usage.codex_auth"
 local STATE_CONFIG = "llm_usage.config"
 local STATE_CMD = "llm_usage.cmd"
 
@@ -34,6 +35,7 @@ local draft = {
 local proxyPasswordDraft = ""
 local openRouterKeyDraft = ""
 local status = noctalia.state.get(STATE_PANEL_STATUS) or { busy = false, ok = true, message = "" }
+local codexAuth = noctalia.state.get(STATE_CODEX_AUTH) or { authorizing = false, userCode = "", url = "", message = "" }
 
 local function syncDraftFromConfig(cfg)
   if type(cfg) ~= "table" then
@@ -197,6 +199,64 @@ local function render()
       }),
     })),
 
+    -- ── Codex Device Login → KWallet ──
+    ui.column({
+      fill = "surface_container",
+      border = "outline_variant",
+      borderWidth = 1,
+      radius = 10,
+      padding = 10,
+      gap = 8,
+      align = "stretch",
+    }, codexAuth.authorizing and {
+      ui.label({ text = "Codex — Подтверждение входа", fontSize = 12, fontWeight = "bold", color = "on_surface" }),
+      ui.label({
+        text = tostring(codexAuth.userCode or ""),
+        fontSize = 22,
+        fontWeight = "bold",
+        color = "primary",
+        textAlign = "center",
+      }),
+      ui.label({
+        text = "Откройте https://auth.openai.com/codex/device в браузере с прокси и введите код выше.",
+        fontSize = 11,
+        color = "on_surface_variant",
+      }),
+      ui.row({ gap = 8, justify = "end" }, {
+        ui.button({
+          text = "Скопировать код",
+          variant = "secondary",
+          onClick = "onCopyCodexCode",
+        }),
+        ui.button({
+          text = "Отмена",
+          variant = "destructive",
+          onClick = "onCancelCodexLogin",
+        }),
+      }),
+    } or {
+      ui.label({ text = "Codex — Вход по коду устройства (KWallet)", fontSize = 12, fontWeight = "bold", color = "on_surface" }),
+      ui.label({
+        text = "Независимая OAuth-сессия через прокси с автообновлением токена.",
+        fontSize = 11,
+        color = "on_surface_variant",
+      }),
+      ui.row({ gap = 8, justify = "end" }, {
+        ui.button({
+          text = "Забыть вход",
+          variant = "destructive",
+          enabled = not status.busy,
+          onClick = "onForgetCodexLogin",
+        }),
+        ui.button({
+          text = "Войти по коду",
+          variant = "primary",
+          enabled = not status.busy,
+          onClick = "onStartCodexLogin",
+        }),
+      }),
+    }),
+
     -- ── OpenRouter Management Key → KWallet ──
     section("OpenRouter Management Key → KWallet", ui.column({ gap = 6, align = "stretch" }, {
       ui.input({
@@ -277,6 +337,13 @@ end
 noctalia.state.watch(STATE_PANEL_STATUS, function(value)
   if type(value) == "table" then
     status = value
+    render()
+  end
+end)
+
+noctalia.state.watch(STATE_CODEX_AUTH, function(value)
+  if type(value) == "table" then
+    codexAuth = value
     render()
   end
 end)
@@ -397,6 +464,30 @@ end
 
 function onClearOpenRouterKey()
   noctalia.state.set(STATE_CMD, { action = "clear_openrouter_key", nonce = os.clock() })
+end
+
+function onStartCodexLogin()
+  noctalia.state.set(STATE_CMD, {
+    action = "codex_device_start",
+    settings = buildSettingsPayload(),
+    nonce = os.clock(),
+  })
+end
+
+function onCancelCodexLogin()
+  noctalia.state.set(STATE_CMD, { action = "codex_login_cancel", nonce = os.clock() })
+end
+
+function onForgetCodexLogin()
+  noctalia.state.set(STATE_CMD, { action = "codex_forget_login", nonce = os.clock() })
+end
+
+function onCopyCodexCode()
+  local code = tostring(codexAuth.userCode or "")
+  if code ~= "" and type(noctalia.runAsync) == "function" then
+    local quoted = "'" .. code:gsub("'", "'\\''") .. "'"
+    noctalia.runAsync("printf '%s' " .. quoted .. " | wl-copy", function() end, 3000)
+  end
 end
 
 function onRefreshNow()
