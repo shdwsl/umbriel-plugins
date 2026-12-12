@@ -285,7 +285,7 @@ function onRefresh()
 end
 
 function onOpenSecrets()
-  noctalia.togglePanel("secrets")
+  noctalia.togglePanel("shdwsl/llm-usage:secrets")
 end
 
 render()
