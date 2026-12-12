@@ -1,33 +1,83 @@
 --!nonstrict
--- Interactive panel for managing KWallet secrets (proxy password, OpenRouter Management Key)
--- and testing the mandatory proxy connection. Desktop widgets cannot take keyboard focus,
--- so text input lives in this panel.
+-- Interactive panel for configuring mandatory proxy settings, enabled providers,
+-- KWallet secrets (proxy password, OpenRouter Management Key), and proxy testing.
 
 local STATE_PANEL_STATUS = "llm_usage.panel_status"
+local STATE_CONFIG = "llm_usage.config"
 local STATE_CMD = "llm_usage.cmd"
+
+local PROXY_TYPE_OPTIONS = { "HTTP CONNECT", "SOCKS5 (DNS на прокси)" }
+local PROXY_TYPE_VALUES = { "http", "socks5" }
 
 local TARGET_OPTIONS = { "Codex", "Synthetic", "Google AI Pro", "OpenRouter" }
 local TARGET_IDS = { "codex", "synthetic", "google", "openrouter" }
 
+local INTERVAL_OPTIONS = { "1 мин", "3 мин", "5 мин", "10 мин", "15 мин", "30 мин", "60 мин" }
+local INTERVAL_VALUES = { 1, 3, 5, 10, 15, 30, 60 }
+
 local closeButton = true
 local targetIndex = 0
+local inputRevision = 0
+
+local draft = {
+  proxy_type = "http",
+  proxy_host = "127.0.0.1",
+  proxy_port = "0",
+  proxy_username = "",
+  refresh_minutes = 5,
+  enable_codex = true,
+  enable_synthetic = true,
+  enable_google = true,
+  enable_openrouter = true,
+}
+
 local proxyPasswordDraft = ""
 local openRouterKeyDraft = ""
 local status = noctalia.state.get(STATE_PANEL_STATUS) or { busy = false, ok = true, message = "" }
 
-local function proxySummary()
-  local ptype = string.upper(tostring(noctalia.getConfig("proxy_type") or "http"))
-  local host = tostring(noctalia.getConfig("proxy_host") or "")
-  local port = tonumber(noctalia.getConfig("proxy_port")) or 0
-  local user = tostring(noctalia.getConfig("proxy_username") or "")
-  if host == "" or port < 1 or port > 65535 then
-    return "Прокси не настроен (задайте хост и порт в настройках плагина)."
+local function syncDraftFromConfig(cfg)
+  if type(cfg) ~= "table" then
+    return
   end
-  local base = ptype .. " " .. host .. ":" .. tostring(math.floor(port))
-  if user ~= "" then
-    return base .. " (логин: " .. user .. ")"
+  draft.proxy_type = (cfg.proxy_type == "socks5") and "socks5" or "http"
+  draft.proxy_host = tostring(cfg.proxy_host or "")
+  local port = tonumber(cfg.proxy_port) or 0
+  draft.proxy_port = port > 0 and tostring(math.floor(port)) or ""
+  draft.proxy_username = tostring(cfg.proxy_username or "")
+  draft.refresh_minutes = tonumber(cfg.refresh_minutes) or 5
+  draft.enable_codex = cfg.enable_codex ~= false
+  draft.enable_synthetic = cfg.enable_synthetic ~= false
+  draft.enable_google = cfg.enable_google ~= false
+  draft.enable_openrouter = cfg.enable_openrouter ~= false
+  inputRevision = inputRevision + 1
+end
+
+local function proxyTypeIndex()
+  return draft.proxy_type == "socks5" and 1 or 0
+end
+
+local function intervalIndex()
+  for i, val in ipairs(INTERVAL_VALUES) do
+    if val == draft.refresh_minutes then
+      return i - 1
+    end
   end
-  return base .. " (без авторизации)"
+  return 2 -- 5 мин
+end
+
+local function buildSettingsPayload()
+  local portNum = tonumber(draft.proxy_port) or 0
+  return {
+    proxy_type = draft.proxy_type,
+    proxy_host = noctalia.string.trim(draft.proxy_host),
+    proxy_port = math.max(0, math.min(65535, math.floor(portNum))),
+    proxy_username = draft.proxy_username,
+    refresh_minutes = draft.refresh_minutes,
+    enable_codex = draft.enable_codex,
+    enable_synthetic = draft.enable_synthetic,
+    enable_google = draft.enable_google,
+    enable_openrouter = draft.enable_openrouter,
+  }
 end
 
 local function section(title, control)
@@ -37,10 +87,17 @@ local function section(title, control)
   })
 end
 
+local function providerToggleRow(label, checked, onChange)
+  return ui.row({ gap = 10, align = "center", justify = "space_between" }, {
+    ui.label({ text = label, fontSize = 12, color = "on_surface", flexGrow = 1 }),
+    ui.toggle({ checked = checked, onChange = onChange }),
+  })
+end
+
 local function render()
   local header = {
     ui.label({
-      text = "Прокси и ключи (KWallet)",
+      text = "Настройки прокси и ключей",
       fontSize = 16,
       fontWeight = "bold",
       color = "on_surface",
@@ -52,18 +109,64 @@ local function render()
   end
 
   local body = {
+    -- ── Mandatory Proxy Configuration ──
     ui.column({
       fill = "surface_container",
-      radius = 8,
+      border = "outline_variant",
+      borderWidth = 1,
+      radius = 10,
       padding = 10,
-      gap = 4,
+      gap = 10,
       align = "stretch",
     }, {
-      ui.label({ text = "Текущий прокси", fontSize = 11, color = "on_surface_variant" }),
-      ui.label({ text = proxySummary(), fontSize = 12, fontWeight = "medium", color = "on_surface" }),
+      ui.label({ text = "Обязательный прокси (без прямого подключения)", fontSize = 12, fontWeight = "bold", color = "on_surface" }),
+
+      section("Тип прокси", ui.select({
+        options = PROXY_TYPE_OPTIONS,
+        selectedIndex = proxyTypeIndex(),
+        onChange = "onProxyTypeChanged",
+      })),
+
+      ui.row({ gap = 8, align = "stretch" }, {
+        ui.column({ gap = 4, flexGrow = 1, align = "stretch" }, {
+          ui.label({ text = "Адрес (без http://)", fontSize = 11, color = "on_surface_variant" }),
+          ui.input({
+            key = "proxy_host_" .. tostring(inputRevision),
+            value = draft.proxy_host,
+            placeholder = "127.0.0.1",
+            onChange = "onProxyHostChanged",
+          }),
+        }),
+        ui.column({ gap = 4, width = 100, align = "stretch" }, {
+          ui.label({ text = "Порт", fontSize = 11, color = "on_surface_variant" }),
+          ui.input({
+            key = "proxy_port_" .. tostring(inputRevision),
+            value = draft.proxy_port,
+            placeholder = "1080",
+            onChange = "onProxyPortChanged",
+          }),
+        }),
+      }),
+
+      section("Логин прокси (необязательно)", ui.input({
+        key = "proxy_user_" .. tostring(inputRevision),
+        value = draft.proxy_username,
+        placeholder = "Пусто, если без авторизации",
+        onChange = "onProxyUserChanged",
+      })),
+
+      ui.row({ gap = 8, justify = "end" }, {
+        ui.button({
+          text = "Сохранить настройки",
+          variant = "primary",
+          enabled = not status.busy,
+          onClick = "onSaveSettings",
+        }),
+      }),
     }),
 
-    section("Проверка прокси (без прямого подключения)", ui.row({ gap = 8, align = "center" }, {
+    -- ── Proxy Test ──
+    section("Проверка прокси", ui.row({ gap = 8, align = "center" }, {
       ui.select({
         options = TARGET_OPTIONS,
         selectedIndex = targetIndex,
@@ -71,29 +174,30 @@ local function render()
       }),
       ui.button({
         text = "Проверить",
-        variant = "primary",
+        variant = "secondary",
         enabled = not status.busy,
         onClick = "onTestProxy",
       }),
     })),
 
-    section("Пароль прокси → KWallet (папка KDE AI Usage)", ui.column({ gap = 6, align = "stretch" }, {
+    -- ── Proxy Password → KWallet ──
+    section("Пароль прокси → KWallet (папка KDE AI Usage)", ui.row({ gap = 8, align = "center" }, {
       ui.input({
         key = "proxy_password",
         placeholder = "Введите пароль прокси…",
+        flexGrow = 1,
         onChange = "onProxyPasswordChanged",
         onSubmit = "onSaveProxyPassword",
       }),
-      ui.row({ gap = 8, justify = "end" }, {
-        ui.button({
-          text = "Сохранить пароль",
-          variant = "secondary",
-          enabled = not status.busy,
-          onClick = "onSaveProxyPassword",
-        }),
+      ui.button({
+        text = "Сохранить",
+        variant = "secondary",
+        enabled = not status.busy,
+        onClick = "onSaveProxyPassword",
       }),
     })),
 
+    -- ── OpenRouter Management Key → KWallet ──
     section("OpenRouter Management Key → KWallet", ui.column({ gap = 6, align = "stretch" }, {
       ui.input({
         key = "openrouter_key",
@@ -116,6 +220,28 @@ local function render()
         }),
       }),
     })),
+
+    -- ── Providers & Refresh Interval ──
+    ui.column({
+      fill = "surface_container",
+      border = "outline_variant",
+      borderWidth = 1,
+      radius = 10,
+      padding = 10,
+      gap = 8,
+      align = "stretch",
+    }, {
+      ui.label({ text = "Провайдеры в виджете", fontSize = 12, fontWeight = "bold", color = "on_surface" }),
+      providerToggleRow("Codex (ChatGPT / OpenCode)", draft.enable_codex, "onToggleCodex"),
+      providerToggleRow("Synthetic (synthetic.new)", draft.enable_synthetic, "onToggleSynthetic"),
+      providerToggleRow("Google AI Pro (agy)", draft.enable_google, "onToggleGoogle"),
+      providerToggleRow("OpenRouter", draft.enable_openrouter, "onToggleOpenRouter"),
+      section("Интервал обновления", ui.select({
+        options = INTERVAL_OPTIONS,
+        selectedIndex = intervalIndex(),
+        onChange = "onIntervalChanged",
+      })),
+    }),
   }
 
   if type(status.message) == "string" and status.message ~= "" then
@@ -142,9 +268,9 @@ local function render()
     }),
   }))
 
-  panel.render(ui.column({ flexGrow = 1, gap = 14, align = "stretch" }, {
+  panel.render(ui.column({ flexGrow = 1, gap = 12, align = "stretch" }, {
     ui.row({ align = "center", justify = "space_between", gap = 8 }, header),
-    ui.scroll({ flexGrow = 1, gap = 14 }, body),
+    ui.scroll({ flexGrow = 1, gap = 12 }, body),
   }))
 end
 
@@ -157,11 +283,65 @@ end)
 
 function onOpen(_context)
   closeButton = noctalia.getSetting("shell.show_close_buttons") ~= false
+  syncDraftFromConfig(noctalia.state.get(STATE_CONFIG))
   render()
 end
 
 function onClose()
   panel.close()
+end
+
+function onProxyTypeChanged(value)
+  local idx = tonumber(value)
+  if idx ~= nil then
+    draft.proxy_type = PROXY_TYPE_VALUES[math.floor(idx) + 1] or "http"
+    render()
+  end
+end
+
+function onProxyHostChanged(value)
+  draft.proxy_host = tostring(value or "")
+end
+
+function onProxyPortChanged(value)
+  draft.proxy_port = tostring(value or "")
+end
+
+function onProxyUserChanged(value)
+  draft.proxy_username = tostring(value or "")
+end
+
+function onToggleCodex(value)
+  draft.enable_codex = value == true or value == "true"
+  noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+  render()
+end
+
+function onToggleSynthetic(value)
+  draft.enable_synthetic = value == true or value == "true"
+  noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+  render()
+end
+
+function onToggleGoogle(value)
+  draft.enable_google = value == true or value == "true"
+  noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+  render()
+end
+
+function onToggleOpenRouter(value)
+  draft.enable_openrouter = value == true or value == "true"
+  noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+  render()
+end
+
+function onIntervalChanged(value)
+  local idx = tonumber(value)
+  if idx ~= nil then
+    draft.refresh_minutes = INTERVAL_VALUES[math.floor(idx) + 1] or 5
+    noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+    render()
+  end
 end
 
 function onTargetChanged(value)
@@ -180,15 +360,29 @@ function onOpenRouterKeyChanged(value)
   openRouterKeyDraft = tostring(value or "")
 end
 
+function onSaveSettings()
+  noctalia.state.set(STATE_CMD, {
+    action = "save_settings",
+    settings = buildSettingsPayload(),
+    nonce = os.clock(),
+  })
+end
+
 function onTestProxy()
   local target = TARGET_IDS[targetIndex + 1] or "codex"
-  noctalia.state.set(STATE_CMD, { action = "test_proxy", target = target, nonce = os.clock() })
+  noctalia.state.set(STATE_CMD, {
+    action = "test_proxy",
+    target = target,
+    settings = buildSettingsPayload(),
+    nonce = os.clock(),
+  })
 end
 
 function onSaveProxyPassword()
   noctalia.state.set(STATE_CMD, {
     action = "save_proxy_password",
     password = proxyPasswordDraft,
+    settings = buildSettingsPayload(),
     nonce = os.clock(),
   })
 end
@@ -209,4 +403,5 @@ function onRefreshNow()
   noctalia.state.set(STATE_CMD, { action = "refresh", nonce = os.clock() })
 end
 
+syncDraftFromConfig(noctalia.state.get(STATE_CONFIG))
 render()

@@ -1,15 +1,17 @@
 --!nonstrict
 -- Headless service for shdwsl/llm-usage.
--- Owns all polling and secret/proxy actions via backend/usage_runner.py.
+-- Owns persisted settings (pluginDataDir()/settings.json), polling, and
+-- secret/proxy actions via backend/usage_runner.py.
 -- All network access goes strictly through the configured proxy; no direct fallback.
 
 local STATE_SNAPSHOT = "llm_usage.snapshot"
 local STATE_PANEL_STATUS = "llm_usage.panel_status"
+local STATE_CONFIG = "llm_usage.config"
 local STATE_CMD = "llm_usage.cmd"
 
 local busy = false
 local actionBusy = false
-local lastProviders = {} -- map[providerId] -> last known good provider table
+local lastProviders = {}
 local currentSnapshot = {
   busy = false,
   proxyError = "",
@@ -23,6 +25,16 @@ local function pluginDir()
     return noctalia.pluginDir()
   end
   return tostring(noctalia.pluginDir or "")
+end
+
+local function settingsPath()
+  if type(noctalia.pluginDataDir) == "function" then
+    local dir = noctalia.pluginDataDir()
+    if type(dir) == "string" and dir ~= "" then
+      return dir .. "/settings.json"
+    end
+  end
+  return nil
 end
 
 local function shellQuote(s)
@@ -53,42 +65,117 @@ local function boolConfig(key, fallback)
   return fallback
 end
 
+local function defaultSettings()
+  return {
+    proxy_type = stringConfig("proxy_type", "http"),
+    proxy_host = stringConfig("proxy_host", "127.0.0.1"),
+    proxy_port = intConfig("proxy_port", 0),
+    proxy_username = stringConfig("proxy_username", ""),
+    refresh_minutes = intConfig("refresh_minutes", 5),
+    enable_codex = boolConfig("enable_codex", true),
+    enable_synthetic = boolConfig("enable_synthetic", true),
+    enable_google = boolConfig("enable_google", true),
+    enable_openrouter = boolConfig("enable_openrouter", true),
+  }
+end
+
+local function loadSettings()
+  local cfg = defaultSettings()
+  local path = settingsPath()
+  if path and type(noctalia.readFile) == "function" then
+    local raw = noctalia.readFile(path)
+    if type(raw) == "string" and raw ~= "" then
+      local ok, saved = pcall(noctalia.json.decode, raw)
+      if ok and type(saved) == "table" then
+        if saved.proxy_type == "http" or saved.proxy_type == "socks5" then
+          cfg.proxy_type = saved.proxy_type
+        end
+        if type(saved.proxy_host) == "string" then
+          cfg.proxy_host = noctalia.string.trim(saved.proxy_host)
+        end
+        if tonumber(saved.proxy_port) ~= nil then
+          cfg.proxy_port = math.floor(tonumber(saved.proxy_port))
+        end
+        if type(saved.proxy_username) == "string" then
+          cfg.proxy_username = saved.proxy_username
+        end
+        if tonumber(saved.refresh_minutes) ~= nil then
+          cfg.refresh_minutes = math.max(1, math.min(120, math.floor(tonumber(saved.refresh_minutes))))
+        end
+        if type(saved.enable_codex) == "boolean" then
+          cfg.enable_codex = saved.enable_codex
+        end
+        if type(saved.enable_synthetic) == "boolean" then
+          cfg.enable_synthetic = saved.enable_synthetic
+        end
+        if type(saved.enable_google) == "boolean" then
+          cfg.enable_google = saved.enable_google
+        end
+        if type(saved.enable_openrouter) == "boolean" then
+          cfg.enable_openrouter = saved.enable_openrouter
+        end
+      end
+    end
+  end
+  return cfg
+end
+
+local settings = loadSettings()
+
+local function saveSettings()
+  local path = settingsPath()
+  if not path or type(noctalia.writeFile) ~= "function" then
+    return false
+  end
+  local encoded = noctalia.json.encode(settings)
+  if type(encoded) ~= "string" then
+    return false
+  end
+  noctalia.writeFile(path, encoded)
+  return true
+end
+
+local function publishConfig()
+  noctalia.state.set(STATE_CONFIG, settings)
+end
+
 local function enabledProviders()
   local list = {}
-  if boolConfig("enable_codex", true) then
+  if settings.enable_codex then
     table.insert(list, "codex")
   end
-  if boolConfig("enable_synthetic", true) then
+  if settings.enable_synthetic then
     table.insert(list, "synthetic")
   end
-  if boolConfig("enable_google", true) then
+  if settings.enable_google then
     table.insert(list, "google")
   end
-  if boolConfig("enable_openrouter", true) then
+  if settings.enable_openrouter then
     table.insert(list, "openrouter")
   end
   return list
 end
 
-local function baseRequest(action)
+local function baseRequest(action, override)
+  local src = type(override) == "table" and override or settings
   return {
     action = action,
-    proxy_type = stringConfig("proxy_type", "http"),
-    proxy_host = stringConfig("proxy_host", ""),
-    proxy_port = intConfig("proxy_port", 0),
-    proxy_username = stringConfig("proxy_username", ""),
+    proxy_type = tostring(src.proxy_type or settings.proxy_type or "http"),
+    proxy_host = tostring(src.proxy_host or settings.proxy_host or ""),
+    proxy_port = tonumber(src.proxy_port) or settings.proxy_port or 0,
+    proxy_username = tostring(src.proxy_username ~= nil and src.proxy_username or settings.proxy_username or ""),
     providers = enabledProviders(),
   }
 end
 
 local function proxyLabelFromConfig()
-  local ptype = string.upper(stringConfig("proxy_type", "http"))
-  local host = stringConfig("proxy_host", "")
-  local port = intConfig("proxy_port", 0)
+  local ptype = string.upper(tostring(settings.proxy_type or "http"))
+  local host = tostring(settings.proxy_host or "")
+  local port = tonumber(settings.proxy_port) or 0
   if host == "" or port < 1 or port > 65535 then
     return ""
   end
-  return ptype .. " " .. host .. ":" .. tostring(port)
+  return ptype .. " " .. host .. ":" .. tostring(math.floor(port))
 end
 
 local function publishSnapshot()
@@ -197,6 +284,14 @@ local function mergeProviderResults(incomingProviders)
   return merged
 end
 
+local function applyInterval()
+  local minutes = tonumber(settings.refresh_minutes) or 5
+  if minutes < 1 then
+    minutes = 1
+  end
+  noctalia.setUpdateInterval(math.floor(minutes) * 60 * 1000)
+end
+
 local function refreshAll()
   if busy then
     return
@@ -217,7 +312,6 @@ local function refreshAll()
     end
 
     if parsed.proxyError and parsed.proxyError ~= "" then
-      -- Preserve last known good providers as stale when proxy fails
       local staleList = {}
       for _, id in ipairs(enabledProviders()) do
         local cached = lastProviders[id]
@@ -257,11 +351,55 @@ local function refreshAll()
   end)
 end
 
+local function applyIncomingSettings(incoming)
+  if type(incoming) ~= "table" then
+    return
+  end
+  if incoming.proxy_type == "http" or incoming.proxy_type == "socks5" then
+    settings.proxy_type = incoming.proxy_type
+  end
+  if type(incoming.proxy_host) == "string" then
+    settings.proxy_host = noctalia.string.trim(incoming.proxy_host)
+  end
+  if tonumber(incoming.proxy_port) ~= nil then
+    settings.proxy_port = math.max(0, math.min(65535, math.floor(tonumber(incoming.proxy_port))))
+  end
+  if type(incoming.proxy_username) == "string" then
+    settings.proxy_username = incoming.proxy_username
+  end
+  if tonumber(incoming.refresh_minutes) ~= nil then
+    settings.refresh_minutes = math.max(1, math.min(120, math.floor(tonumber(incoming.refresh_minutes))))
+  end
+  if type(incoming.enable_codex) == "boolean" then
+    settings.enable_codex = incoming.enable_codex
+  end
+  if type(incoming.enable_synthetic) == "boolean" then
+    settings.enable_synthetic = incoming.enable_synthetic
+  end
+  if type(incoming.enable_google) == "boolean" then
+    settings.enable_google = incoming.enable_google
+  end
+  if type(incoming.enable_openrouter) == "boolean" then
+    settings.enable_openrouter = incoming.enable_openrouter
+  end
+  saveSettings()
+  applyInterval()
+  publishConfig()
+  currentSnapshot.proxyLabel = proxyLabelFromConfig()
+  publishSnapshot()
+end
+
 local function handleAction(cmd)
   if type(cmd) ~= "table" or type(cmd.action) ~= "string" then
     return
   end
   if cmd.action == "refresh" then
+    refreshAll()
+    return
+  end
+  if cmd.action == "save_settings" then
+    applyIncomingSettings(cmd.settings)
+    publishPanelStatus(false, true, "Настройки прокси и провайдеров сохранены.")
     refreshAll()
     return
   end
@@ -271,7 +409,11 @@ local function handleAction(cmd)
   actionBusy = true
   publishPanelStatus(true, true, "Выполняется…")
 
-  local req = baseRequest(cmd.action)
+  if type(cmd.settings) == "table" then
+    applyIncomingSettings(cmd.settings)
+  end
+
+  local req = baseRequest(cmd.action, cmd.settings)
   if cmd.action == "test_proxy" then
     req.target = cmd.target or "codex"
   elseif cmd.action == "save_proxy_password" then
@@ -293,14 +435,6 @@ local function handleAction(cmd)
   end)
 end
 
-local function applyInterval()
-  local minutes = intConfig("refresh_minutes", 5)
-  if minutes < 1 then
-    minutes = 1
-  end
-  noctalia.setUpdateInterval(minutes * 60 * 1000)
-end
-
 noctalia.state.watch(STATE_CMD, function(cmd)
   if type(cmd) == "table" then
     handleAction(cmd)
@@ -308,7 +442,9 @@ noctalia.state.watch(STATE_CMD, function(cmd)
 end)
 
 function onConfigChanged()
+  settings = loadSettings()
   applyInterval()
+  publishConfig()
   currentSnapshot.proxyLabel = proxyLabelFromConfig()
   publishSnapshot()
   refreshAll()
@@ -325,5 +461,6 @@ function onIpc(event, _payload)
 end
 
 applyInterval()
+publishConfig()
 publishPanelStatus(false, true, "")
 refreshAll()
