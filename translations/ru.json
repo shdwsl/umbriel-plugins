@@ -1,0 +1,50 @@
+{
+  "settings": {
+    "proxy_type": {
+      "label": "Тип прокси",
+      "description": "Обязательный прокси (HTTP CONNECT или SOCKS5). Прямые подключения запрещены.",
+      "http": "HTTP CONNECT",
+      "socks5": "SOCKS5 (DNS на прокси)"
+    },
+    "proxy_host": {
+      "label": "Адрес прокси",
+      "description": "Имя хоста или IP без схемы и порта (для IPv6 без квадратных скобок)."
+    },
+    "proxy_port": {
+      "label": "Порт прокси",
+      "description": "Порт прокси от 1 до 65535. При 0 запросы не выполняются."
+    },
+    "proxy_username": {
+      "label": "Логин прокси",
+      "description": "Необязательно. Пароль сохраняется в KWallet через панель «Прокси и ключи»."
+    },
+    "refresh_minutes": {
+      "label": "Интервал обновления (мин)",
+      "description": "Как часто обновлять лимиты всех включённых провайдеров."
+    },
+    "enable_codex": {
+      "label": "Codex (ChatGPT / OpenCode)",
+      "description": "Показывать оставшиеся лимиты Codex через активную сессию OpenCode."
+    },
+    "enable_synthetic": {
+      "label": "Synthetic (synthetic.new)",
+      "description": "Показывать оставшиеся лимиты Synthetic через активную сессию OpenCode."
+    },
+    "enable_google": {
+      "label": "Google AI Pro (agy)",
+      "description": "Показывать лимиты Gemini и Claude + GPT через Antigravity CLI (agy)."
+    },
+    "enable_openrouter": {
+      "label": "OpenRouter",
+      "description": "Показывать остаток кредитов OpenRouter (требуется Management Key в KWallet)."
+    },
+    "compact": {
+      "label": "Компактный режим",
+      "description": "Уменьшить отступы и размер шрифта в виджете."
+    },
+    "show_details": {
+      "label": "Показывать детали и время сброса",
+      "description": "Отображать время сброса и подробные подписи под шкалами."
+    }
+  }
+}

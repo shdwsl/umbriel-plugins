@@ -1,0 +1,475 @@
+#!/usr/bin/env python3
+"""CLI runner invoked by the Noctalia service to fetch AI usage via proxy ONLY.
+
+Reads a JSON payload from stdin so secrets (proxy password, API keys) are never
+passed in command-line arguments. Emits a single-line JSON result on stdout.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Mapping
+
+# Allow running both as `python3 backend/usage_runner.py` and `python3 -m backend.usage_runner`
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from backend.credentials import (
+    credentials_from_opencode_export,
+    export_opencode,
+    is_valid_api_key,
+    synthetic_api_key_from_export,
+)
+from backend.providers import (
+    CODEX_USAGE_URL,
+    GOOGLE_TEST_URL,
+    OPENROUTER_USAGE_URL,
+    SYNTHETIC_USAGE_URL,
+    is_google_usage_payload,
+    is_openrouter_credits_payload,
+    is_synthetic_quota_payload,
+    parse_codex,
+    parse_google,
+    parse_openrouter,
+    parse_synthetic,
+)
+from backend.proxy_settings import ProxySettings
+from backend.secret_store import KWalletSecretStore, SecretStoreError
+from backend.transport import ProxyTransport, response_error
+
+OPENROUTER_KEY_ENTRY = "openrouter-api-key-v1"
+AGY_TIMEOUT_SECONDS = 90.0
+AGY_MAX_BYTES = 1024 * 1024
+
+
+def _parse_json_object(body: bytes) -> dict[str, Any]:
+    try:
+        parsed = json.loads(body.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _load_proxy(
+    config: Mapping[str, Any], store: KWalletSecretStore
+) -> tuple[ProxySettings | None, str, str]:
+    proxy = ProxySettings.from_mapping(config)
+    err = proxy.validation_error()
+    if err:
+        return None, "", err
+    password = ""
+    if proxy.username:
+        try:
+            password = store.read(proxy.password_key()) or ""
+        except SecretStoreError:
+            return None, "", "Не удалось открыть KWallet. Прямое подключение запрещено."
+    return proxy, password, ""
+
+
+def _fetch_codex(proxy: ProxySettings, password: str) -> dict[str, Any]:
+    raw, err = export_opencode("openai")
+    if err or raw is None:
+        return {"provider": "codex", "title": "Codex", "ok": False, "error": err}
+    creds = credentials_from_opencode_export(raw)
+    if not creds.valid:
+        return {
+            "provider": "codex",
+            "title": "Codex",
+            "ok": False,
+            "error": "Нет активной OAuth-сессии OpenAI в OpenCode. Выполните /connect.",
+        }
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {
+            "provider": "codex",
+            "title": "Codex",
+            "ok": False,
+            "error": "Некорректные настройки прокси.",
+        }
+    headers = {"Authorization": f"Bearer {creds.access}"}
+    if creds.account_id:
+        headers["ChatGPT-Account-Id"] = creds.account_id
+    resp = transport.send(CODEX_USAGE_URL, headers=headers)
+    err = response_error(resp)
+    if err:
+        return {"provider": "codex", "title": "Codex", "ok": False, "error": err}
+    payload = _parse_json_object(resp.body)
+    if not payload or "plan_type" not in payload:
+        return {
+            "provider": "codex",
+            "title": "Codex",
+            "ok": False,
+            "error": "Неизвестный формат ответа Codex. Данные не обновлены.",
+        }
+    snapshot = parse_codex(payload)
+    snapshot["ok"] = True
+    snapshot["error"] = ""
+    snapshot["message"] = (
+        "Codex не вернул числовые лимиты для этого аккаунта." if not snapshot["windows"] else ""
+    )
+    snapshot["updatedAt"] = int(time.time())
+    return snapshot
+
+
+def _fetch_synthetic(proxy: ProxySettings, password: str) -> dict[str, Any]:
+    raw, err = export_opencode("synthetic")
+    if err or raw is None:
+        return {"provider": "synthetic", "title": "Synthetic", "ok": False, "error": err}
+    key = synthetic_api_key_from_export(raw)
+    if not key:
+        return {
+            "provider": "synthetic",
+            "title": "Synthetic",
+            "ok": False,
+            "error": "Нет активной сессии Synthetic в OpenCode. Выполните вход Synthetic в OpenCode.",
+        }
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {
+            "provider": "synthetic",
+            "title": "Synthetic",
+            "ok": False,
+            "error": "Некорректные настройки прокси.",
+        }
+    resp = transport.send(SYNTHETIC_USAGE_URL, headers={"Authorization": f"Bearer {key}"})
+    if not resp.error and resp.status in (401, 403):
+        return {
+            "provider": "synthetic",
+            "title": "Synthetic",
+            "ok": False,
+            "error": "Ключ Synthetic отклонён. Обновите вход Synthetic в OpenCode.",
+        }
+    err = response_error(resp)
+    if err:
+        return {"provider": "synthetic", "title": "Synthetic", "ok": False, "error": err}
+    payload = _parse_json_object(resp.body)
+    if not payload or not is_synthetic_quota_payload(payload):
+        return {
+            "provider": "synthetic",
+            "title": "Synthetic",
+            "ok": False,
+            "error": "Неизвестный формат ответа Synthetic. Данные не обновлены.",
+        }
+    snapshot = parse_synthetic(payload)
+    snapshot["ok"] = True
+    snapshot["error"] = ""
+    snapshot["message"] = (
+        "Synthetic не вернул числовые лимиты для этого аккаунта." if not snapshot["windows"] else ""
+    )
+    snapshot["updatedAt"] = int(time.time())
+    return snapshot
+
+
+def _fetch_google(proxy: ProxySettings, password: str) -> dict[str, Any]:
+    # Never run agy without a valid proxy.
+    if proxy.validation_error():
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "Запрос заблокирован: нужен настроенный прокси.",
+        }
+    executable = shutil.which("agy")
+    if not executable:
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "Команда agy не найдена. Установите antigravity-cli и выполните вход.",
+        }
+    proxy_url = proxy.proxy_url(password)
+    env = os.environ.copy()
+    for name in (
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "GRPC_PROXY",
+    ):
+        env[name] = proxy_url
+    env["GRPC_ENABLE_HTTP_PROXY"] = "1"
+    env["NO_PROXY"] = "localhost,127.0.0.1,::1"
+    env["no_proxy"] = "localhost,127.0.0.1,::1"
+    env["BROWSER"] = "/bin/false"
+    env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+
+    try:
+        proc = subprocess.run(
+            [executable, "-p", "/usage", "--output-format", "json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=AGY_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "Тайм-аут agy (90 с). Проверьте доступность прокси.",
+        }
+    except OSError:
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "Не удалось запустить agy. Проверьте установку antigravity-cli.",
+        }
+
+    if proc.returncode != 0 or len(proc.stdout) > AGY_MAX_BYTES:
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "agy не смог получить лимиты. Проверьте вход в agy и доступность прокси.",
+        }
+    payload = _parse_json_object(proc.stdout)
+    if not is_google_usage_payload(payload):
+        return {
+            "provider": "google",
+            "title": "Google AI Pro",
+            "ok": False,
+            "error": "agy вернул неизвестный ответ. Запустите «agy» в терминале и войдите в Google.",
+        }
+    snapshot = parse_google(payload)
+    snapshot["ok"] = True
+    snapshot["error"] = ""
+    snapshot["message"] = (
+        "agy не вернул числовые лимиты для этого аккаунта." if not snapshot["windows"] else ""
+    )
+    snapshot["updatedAt"] = int(time.time())
+    return snapshot
+
+
+def _fetch_openrouter(
+    proxy: ProxySettings, password: str, store: KWalletSecretStore
+) -> dict[str, Any]:
+    try:
+        key = (store.read(OPENROUTER_KEY_ENTRY) or "").strip()
+    except SecretStoreError:
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Не удалось прочитать ключ OpenRouter из KWallet.",
+        }
+    if not key:
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "API-ключ OpenRouter не задан. Сохраните Management Key в панели настроек.",
+        }
+    if not is_valid_api_key(key):
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Сохранённый ключ OpenRouter некорректен. Сохраните ключ заново.",
+        }
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Некорректные настройки прокси.",
+        }
+    resp = transport.send(OPENROUTER_USAGE_URL, headers={"Authorization": f"Bearer {key}"})
+    if not resp.error and resp.status == 401:
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Ключ OpenRouter отклонён (HTTP 401). Проверьте Management Key.",
+        }
+    if not resp.error and resp.status == 403:
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Доступ запрещён (HTTP 403). Для /api/v1/credits требуется Management Key OpenRouter.",
+        }
+    err = response_error(resp)
+    if err:
+        return {"provider": "openrouter", "title": "OpenRouter", "ok": False, "error": err}
+    payload = _parse_json_object(resp.body)
+    if not payload or not is_openrouter_credits_payload(payload):
+        return {
+            "provider": "openrouter",
+            "title": "OpenRouter",
+            "ok": False,
+            "error": "Неизвестный формат ответа OpenRouter. Данные не обновлены.",
+        }
+    snapshot = parse_openrouter(payload)
+    snapshot["ok"] = True
+    snapshot["error"] = ""
+    snapshot["message"] = ""
+    snapshot["updatedAt"] = int(time.time())
+    return snapshot
+
+
+def handle_fetch_all(request: Mapping[str, Any], store: KWalletSecretStore) -> dict[str, Any]:
+    proxy, password, err = _load_proxy(request, store)
+    if err or proxy is None:
+        return {
+            "ok": False,
+            "proxyError": err,
+            "providers": [],
+            "updatedAt": int(time.time()),
+        }
+
+    enabled = request.get("providers")
+    if not isinstance(enabled, list):
+        enabled = ["codex", "synthetic", "google", "openrouter"]
+    order = [p for p in ("codex", "synthetic", "google", "openrouter") if p in enabled]
+    if not order:
+        return {
+            "ok": True,
+            "proxyError": "",
+            "providers": [],
+            "updatedAt": int(time.time()),
+        }
+
+    def run_one(name: str) -> dict[str, Any]:
+        if name == "codex":
+            return _fetch_codex(proxy, password)
+        if name == "synthetic":
+            return _fetch_synthetic(proxy, password)
+        if name == "google":
+            return _fetch_google(proxy, password)
+        if name == "openrouter":
+            return _fetch_openrouter(proxy, password, store)
+        return {"provider": name, "title": name, "ok": False, "error": "Неизвестный провайдер."}
+
+    with ThreadPoolExecutor(max_workers=len(order)) as pool:
+        results = list(pool.map(run_one, order))
+
+    return {
+        "ok": True,
+        "proxyError": "",
+        "proxyLabel": f"{proxy.proxy_type.upper()} {proxy.host}:{proxy.port}",
+        "providers": results,
+        "updatedAt": int(time.time()),
+    }
+
+
+def handle_test_proxy(request: Mapping[str, Any], store: KWalletSecretStore) -> dict[str, Any]:
+    proxy, password, err = _load_proxy(request, store)
+    if err or proxy is None:
+        return {"ok": False, "message": err}
+
+    target = str(request.get("target") or "codex")
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {"ok": False, "message": "Некорректные настройки прокси."}
+
+    if target == "google":
+        resp = transport.send(
+            GOOGLE_TEST_URL,
+            body=b"{}",
+            post=True,
+            headers={"Content-Type": "application/json"},
+        )
+        reached = not resp.error and resp.status > 0
+        ok_msg = "Прокси работает: HTTPS-соединение с Google Cloud Code установлено."
+    elif target == "synthetic":
+        resp = transport.send(SYNTHETIC_USAGE_URL)
+        reached = not resp.error and resp.status in (200, 401)
+        ok_msg = "Прокси работает: HTTPS-соединение с Synthetic установлено."
+    elif target == "openrouter":
+        resp = transport.send(OPENROUTER_USAGE_URL)
+        reached = not resp.error and resp.status in (200, 401)
+        ok_msg = "Прокси работает: HTTPS-соединение с OpenRouter установлено."
+    else:
+        resp = transport.send(CODEX_USAGE_URL)
+        reached = not resp.error and resp.status in (200, 401)
+        ok_msg = "Прокси работает: HTTPS-соединение с Codex установлено."
+
+    if not reached:
+        return {"ok": False, "message": response_error(resp)}
+    return {"ok": True, "message": ok_msg}
+
+
+def handle_save_proxy_password(
+    request: Mapping[str, Any], store: KWalletSecretStore
+) -> dict[str, Any]:
+    proxy = ProxySettings.from_mapping(request)
+    err = proxy.validation_error()
+    if err:
+        return {"ok": False, "message": err}
+    password = str(request.get("password") or "")
+    try:
+        saved = store.write(proxy.password_key(), password)
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось сохранить пароль в KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил сохранение пароля."}
+    return {"ok": True, "message": "Пароль прокси сохранён в KWallet (KDE AI Usage)."}
+
+
+def handle_save_openrouter_key(
+    request: Mapping[str, Any], store: KWalletSecretStore
+) -> dict[str, Any]:
+    key = str(request.get("apiKey") or "").strip()
+    if not is_valid_api_key(key):
+        return {"ok": False, "message": "Некорректный формат API-ключа OpenRouter."}
+    try:
+        saved = store.write(OPENROUTER_KEY_ENTRY, key)
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось сохранить ключ OpenRouter в KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил сохранение ключа."}
+    return {"ok": True, "message": "Ключ OpenRouter сохранён в KWallet (KDE AI Usage)."}
+
+
+def handle_clear_openrouter_key(store: KWalletSecretStore) -> dict[str, Any]:
+    try:
+        saved = store.write(OPENROUTER_KEY_ENTRY, "")
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось удалить ключ OpenRouter из KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил удаление ключа."}
+    return {"ok": True, "message": "Ключ OpenRouter удалён из KWallet."}
+
+
+def main() -> int:
+    try:
+        raw_input = sys.stdin.read()
+        request = json.loads(raw_input) if raw_input.strip() else {}
+    except Exception:
+        print(json.dumps({"ok": False, "message": "Некорректный входной JSON."}, ensure_ascii=False))
+        return 1
+
+    action = str(request.get("action") or "fetch_all")
+    store = KWalletSecretStore()
+
+    if action == "fetch_all":
+        result = handle_fetch_all(request, store)
+    elif action == "test_proxy":
+        result = handle_test_proxy(request, store)
+    elif action == "save_proxy_password":
+        result = handle_save_proxy_password(request, store)
+    elif action == "save_openrouter_key":
+        result = handle_save_openrouter_key(request, store)
+    elif action == "clear_openrouter_key":
+        result = handle_clear_openrouter_key(store)
+    else:
+        result = {"ok": False, "message": f"Неизвестное действие: {action}"}
+
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,50 @@
+{
+  "settings": {
+    "proxy_type": {
+      "label": "Proxy Type",
+      "description": "Mandatory proxy (HTTP CONNECT or SOCKS5). Direct connections are blocked.",
+      "http": "HTTP CONNECT",
+      "socks5": "SOCKS5 (remote DNS)"
+    },
+    "proxy_host": {
+      "label": "Proxy Host",
+      "description": "Hostname or IP without scheme or port (IPv6 without brackets)."
+    },
+    "proxy_port": {
+      "label": "Proxy Port",
+      "description": "Proxy port 1-65535. Requests are blocked when set to 0."
+    },
+    "proxy_username": {
+      "label": "Proxy Username",
+      "description": "Optional. Store password in KWallet via the Proxy & Keys panel."
+    },
+    "refresh_minutes": {
+      "label": "Refresh Interval (min)",
+      "description": "How often to poll all enabled AI providers."
+    },
+    "enable_codex": {
+      "label": "Codex (ChatGPT / OpenCode)",
+      "description": "Display remaining Codex limits via active OpenCode session."
+    },
+    "enable_synthetic": {
+      "label": "Synthetic (synthetic.new)",
+      "description": "Display remaining Synthetic quotas via active OpenCode session."
+    },
+    "enable_google": {
+      "label": "Google AI Pro (agy)",
+      "description": "Display Gemini and Claude + GPT limits via Antigravity CLI (agy)."
+    },
+    "enable_openrouter": {
+      "label": "OpenRouter",
+      "description": "Display remaining OpenRouter credits (requires Management Key in KWallet)."
+    },
+    "compact": {
+      "label": "Compact Mode",
+      "description": "Use tighter spacing and smaller font sizes."
+    },
+    "show_details": {
+      "label": "Show Details & Reset Times",
+      "description": "Show reset timestamps and detailed quota descriptions."
+    }
+  }
+}
