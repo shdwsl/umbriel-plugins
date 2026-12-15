@@ -56,29 +56,38 @@ local function formatRemaining(win, stale)
   return prefix .. tostring(math.floor(rem + 0.5)) .. "%"
 end
 
-local function shortReset(win)
-  if win.hasReset == false then
-    return ""
-  end
+local function resetText(win, cfg)
   local ts = tonumber(win.resetAt) or 0
-  if ts <= 0 then
-    return ""
+  if win.hasReset == false or ts <= 0 then
+    return nil
   end
+
   local diff = ts - os.time()
   if diff <= 0 then
-    return "скоро"
+    return "Ожидаем обновления данных"
   end
-  if diff < 3600 then
-    return string.format("%dм", math.max(1, math.floor(diff / 60)))
-  elseif diff < 86400 then
-    local h = math.floor(diff / 3600)
-    local m = math.floor((diff % 3600) / 60)
-    return m > 0 and string.format("%dч %dм", h, m) or string.format("%dч", h)
+
+  local minutes = math.ceil(diff / 60)
+  local duration
+  if diff < 60 then
+    duration = "менее минуты"
+  elseif minutes < 60 then
+    duration = string.format("%d мин", minutes)
+  elseif minutes < 1440 then
+    duration = string.format("%d ч", math.floor(minutes / 60))
+    if minutes % 60 > 0 then
+      duration = duration .. string.format(" %d мин", minutes % 60)
+    end
   else
-    local d = math.floor(diff / 86400)
-    local h = math.floor((diff % 86400) / 3600)
-    return h > 0 and string.format("%dд %dч", d, h) or string.format("%dд", d)
+    duration = string.format("%d д %d ч", math.floor(minutes / 1440), math.floor(minutes / 60) % 24)
   end
+
+  local label = win.resetIsFull == false and "Пополнение" or "Сброс"
+  local text = label .. (diff < 60 and " — осталось " or " через ") .. duration
+  if cfg.showDetails then
+    text = text .. " · " .. os.date("%d.%m %H:%M", ts)
+  end
+  return text
 end
 
 local function shortLabel(provId, rawLabel)
@@ -97,27 +106,7 @@ local function renderBarRow(provId, win, stale, cfg)
   local color = remainingColor(rem, stale)
   local fs = cfg.fontSize
 
-  local rightItems = {}
-  if cfg.showDetails then
-    local resetStr = shortReset(win)
-    if resetStr ~= "" then
-      table.insert(rightItems, ui.label({
-        text = resetStr,
-        fontSize = math.max(9, fs - 2),
-        color = "on_surface_variant",
-        maxLines = 1,
-      }))
-    end
-  end
-  table.insert(rightItems, ui.label({
-    text = formatRemaining(win, stale),
-    fontSize = fs,
-    fontWeight = "bold",
-    color = color,
-    maxLines = 1,
-  }))
-
-  return ui.column({ width = cfg.width, gap = cfg.compact and 3 or 4, align = "stretch" }, {
+  local items = {
     ui.row({ width = cfg.width, align = "center", justify = "space_between", gap = 6 }, {
       ui.label({
         text = shortLabel(provId, win.label),
@@ -127,7 +116,13 @@ local function renderBarRow(provId, win, stale, cfg)
         maxLines = 1,
         flexGrow = 1,
       }),
-      ui.row({ gap = 6, align = "center" }, rightItems),
+      ui.label({
+        text = formatRemaining(win, stale),
+        fontSize = fs,
+        fontWeight = "bold",
+        color = color,
+        maxLines = 1,
+      }),
     }),
     ui.progress({
       width = cfg.width,
@@ -137,7 +132,18 @@ local function renderBarRow(provId, win, stale, cfg)
       height = cfg.compact and 5 or 6,
       radius = 3,
     }),
-  })
+  }
+  local reset = resetText(win, cfg)
+  if reset then
+    table.insert(items, ui.label({
+      text = reset,
+      fontSize = math.max(10, fs - 2),
+      color = "on_surface_variant",
+      maxWidth = cfg.width,
+      maxLines = cfg.showDetails and 3 or 2,
+    }))
+  end
+  return ui.column({ width = cfg.width, gap = cfg.compact and 3 or 4, align = "stretch" }, items)
 end
 
 local function renderOpenRouterRow(prov, cfg)
@@ -337,6 +343,13 @@ noctalia.state.watch(STATE_SNAPSHOT, function(value)
     render()
   end
 end)
+
+-- Keep countdowns current without polling providers more often.
+function update()
+  render()
+end
+
+noctalia.setUpdateInterval(60000)
 
 function onConfigChanged()
   render()

@@ -51,8 +51,8 @@
       "description": "Use tighter spacing and smaller font sizes."
     },
     "show_details": {
-      "label": "Show Details & Reset Times",
-      "description": "Show reset timestamps and detailed quota descriptions."
+      "label": "Show exact reset time",
+      "description": "Add the local date and time next to each countdown."
     }
   }
 }
