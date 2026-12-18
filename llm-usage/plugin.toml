@@ -1,0 +1,139 @@
+id = "shdwsl/llm-usage"
+name = "LLM Usage"
+version = "0.1.0"
+plugin_api = 43
+author = "shdwsl"
+license = "MIT"
+icon = "gauge"
+description = "Unified desktop widget for Codex, Synthetic, Google AI Pro, and OpenRouter remaining limits over mandatory HTTP/SOCKS5 proxy."
+tags = ["desktop", "ai", "proxy", "utility"]
+dependencies = ["python3"]
+
+# ── Mandatory Proxy Settings ──
+
+[[setting]]
+key = "proxy_type"
+type = "select"
+label_key = "settings.proxy_type.label"
+description_key = "settings.proxy_type.description"
+default = "http"
+
+  [[setting.options]]
+  value = "http"
+  label_key = "settings.proxy_type.http"
+
+  [[setting.options]]
+  value = "socks5"
+  label_key = "settings.proxy_type.socks5"
+
+[[setting]]
+key = "proxy_host"
+type = "string"
+label_key = "settings.proxy_host.label"
+description_key = "settings.proxy_host.description"
+default = "127.0.0.1"
+
+[[setting]]
+key = "proxy_port"
+type = "int"
+label_key = "settings.proxy_port.label"
+description_key = "settings.proxy_port.description"
+default = 0
+min = 0
+max = 65535
+
+[[setting]]
+key = "proxy_username"
+type = "string"
+label_key = "settings.proxy_username.label"
+description_key = "settings.proxy_username.description"
+default = ""
+
+# ── Refresh & Providers ──
+
+[[setting]]
+key = "refresh_minutes"
+type = "int"
+label_key = "settings.refresh_minutes.label"
+description_key = "settings.refresh_minutes.description"
+default = 5
+min = 1
+max = 120
+
+[[setting]]
+key = "enable_codex"
+type = "bool"
+label_key = "settings.enable_codex.label"
+description_key = "settings.enable_codex.description"
+default = true
+
+[[setting]]
+key = "enable_synthetic"
+type = "bool"
+label_key = "settings.enable_synthetic.label"
+description_key = "settings.enable_synthetic.description"
+default = true
+
+[[setting]]
+key = "enable_google"
+type = "bool"
+label_key = "settings.enable_google.label"
+description_key = "settings.enable_google.description"
+default = true
+
+[[setting]]
+key = "enable_openrouter"
+type = "bool"
+label_key = "settings.enable_openrouter.label"
+description_key = "settings.enable_openrouter.description"
+default = true
+
+# ── Entries ──
+
+[[service]]
+id = "service"
+entry = "service.luau"
+
+[[desktop_widget]]
+id = "desktop"
+entry = "desktop.luau"
+
+  [[desktop_widget.setting]]
+  key = "widget_width"
+  type = "int"
+  label_key = "settings.widget_width.label"
+  description_key = "settings.widget_width.description"
+  default = 260
+  min = 180
+  max = 520
+
+  [[desktop_widget.setting]]
+  key = "font_size"
+  type = "int"
+  label_key = "settings.font_size.label"
+  description_key = "settings.font_size.description"
+  default = 13
+  min = 10
+  max = 18
+
+  [[desktop_widget.setting]]
+  key = "compact"
+  type = "bool"
+  label_key = "settings.compact.label"
+  description_key = "settings.compact.description"
+  default = false
+
+  [[desktop_widget.setting]]
+  key = "show_details"
+  type = "bool"
+  label_key = "settings.show_details.label"
+  description_key = "settings.show_details.description"
+  default = false
+
+[[panel]]
+id = "secrets"
+entry = "panel.luau"
+width = 460
+height = 600
+placement = "floating"
+position = "center"
