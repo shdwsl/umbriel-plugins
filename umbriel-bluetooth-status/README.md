@@ -1,35 +1,35 @@
-# Bluetooth Status — desktop-виджет для Noctalia (Umbriel)
+# Bluetooth Status — Desktop Widget for Noctalia (Umbriel)
 
-Desktop-виджет Noctalia, который показывает заряд подключённых Bluetooth-устройств
-в стиле виджета «Аккумуляторы» из iOS: кольцо заряда, иконка устройства по центру
-и оставшийся процент под кольцом.
+A Noctalia desktop widget that displays the battery level of connected Bluetooth
+devices in the style of the iOS Batteries widget: a battery ring, a device icon
+in the center, and the remaining percentage below the ring.
 
-![Виджет в демо-режиме](screenshot.webp)
+![Widget in demo mode](screenshot.webp)
 
-## Возможности
+## Features
 
-- Кольцо заряда для каждого подключённого устройства: заполнение по часовой
-  стрелке, скруглённые концы, иконка устройства внутри.
-- Процент заряда под кольцом, опционально — название устройства.
-- Иконки по типу устройства: наушники, TWS-вкладыши, колонка, мышь, клавиатура,
-  геймпад, телефон, планшет, ноутбук, часы, ТВ и т. д.
-- Цвет кольца меняется на «низкий заряд» ниже настраиваемого порога.
-- Данные из BlueZ (`org.bluez.Device1` + `org.bluez.Battery1`) через `busctl`.
-- Резервный источник — UPower для устройств, у которых заряд есть только там.
-- Опционально добавляет беспроводную USB-периферию из UPower (мыши, клавиатуры,
-  гарнитуры через USB-приёмник).
-- Пустые состояния: Bluetooth выключен, нет адаптера, нет подключённых устройств,
-  ошибка чтения BlueZ.
-- Автоскрытие пустого виджета, ограничение количества колец, сортировка по типу,
-  заряду или названию.
+- A battery ring for each connected device: clockwise fill, rounded ends, and a
+  device icon inside.
+- Battery percentage below the ring, with an optional device name.
+- Device-specific icons: headphones, TWS earbuds, speakers, mice, keyboards,
+  gamepads, phones, tablets, laptops, watches, TVs, and more.
+- The ring color changes to the low-battery color below a configurable threshold.
+- Reads BlueZ data (`org.bluez.Device1` + `org.bluez.Battery1`) through `busctl`.
+- Uses UPower as a fallback for devices whose battery level is available only there.
+- Optionally adds wireless USB peripherals from UPower (mice, keyboards, and
+  headsets connected through a USB receiver).
+- Empty states: Bluetooth disabled, no adapter, no connected devices, or a BlueZ
+  read error.
+- Automatically hides the empty widget, limits the number of rings, and sorts
+  devices by type, battery level, or name.
 
-## Требования
+## Requirements
 
-- Noctalia с поддержкой `plugin_api = 55` (Noctalia 5.6+; нужен `ui.ring`).
-- Запущенный `bluetoothd` (BlueZ) и `busctl` из systemd.
-- UPower — опционально, для резервного чтения заряда и USB-периферии.
+- Noctalia with support for `plugin_api = 55` (Noctalia 5.6+; requires `ui.ring`).
+- A running `bluetoothd` (BlueZ) and `busctl` from systemd.
+- UPower is optional and provides fallback battery readings and USB peripherals.
 
-## Установка
+## Installation
 
 ```bash
 mkdir -p ~/.local/share/noctalia/plugins
@@ -39,45 +39,45 @@ ln -sfn ~/Projects/umbriel-bluetooth-status \
 noctalia msg plugins enable shdwsl/umbriel-bluetooth-status
 ```
 
-Затем добавьте виджет на рабочий стол:
+Then add the widget to the desktop:
 
 ```bash
 noctalia msg desktop-widgets-edit
 ```
 
-Выберите тип **Bluetooth Status → devices**, поставьте его на монитор и выйдите
-из редактора (`Escape` / **Done**).
+Select **Bluetooth Status → devices**, place it on a monitor, and exit the
+editor (`Escape` / **Done**).
 
-## Настройки
+## Settings
 
-Настройки внешнего вида открываются в инспекторе desktop-виджета; интервал
-обновления — в **Settings → Plugins → Bluetooth Status**.
+Appearance settings are available in the desktop widget inspector; the refresh
+interval is available under **Settings → Plugins → Bluetooth Status**.
 
-| Ключ | По умолчанию | Описание |
+| Key | Default | Description |
 | --- | --- | --- |
-| `refresh_seconds` | `15` | Как часто перечитывать устройства, в секундах |
-| `show_title` | `false` | Заголовок «Аккумуляторы» над кольцами |
-| `show_names` | `false` | Название устройства под процентом |
-| `show_without_battery` | `false` | Показывать подключённые устройства без данных о заряде |
-| `hide_when_empty` | `false` | Скрывать виджет, когда нет устройств с зарядом |
-| `ring_size` | `64` | Диаметр кольца, логические px |
-| `ring_thickness` | `5` | Толщина кольца, логические px |
-| `icon_size` | `26` | Размер иконки внутри кольца |
-| `percent_size` | `15` | Размер процента |
-| `name_size` | `11` | Размер названия устройства |
-| `low_threshold` | `20` | Порог низкого заряда, % |
-| `color` | `primary` | Цвет заполнения кольца |
-| `low_color` | `error` | Цвет кольца и процента при низком заряде |
-| `track_color` | `surface_container_highest` | Цвет незаполненной части кольца |
-| `icon_color` | `on_surface` | Цвет иконки |
-| `sort` | `kind` | Порядок: `kind`, `battery`, `name` |
-| `max_devices` | `0` | Максимум колец; `0` — все |
-| `include_usb_peripherals` | `false` | Добавлять периферию из UPower без Bluetooth |
+| `refresh_seconds` | `15` | How often to reread device data, in seconds |
+| `show_title` | `false` | Show the Batteries title above the rings |
+| `show_names` | `false` | Show the device name below the percentage |
+| `show_without_battery` | `false` | Show connected devices without battery data |
+| `hide_when_empty` | `false` | Hide the widget when no devices have battery data |
+| `ring_size` | `64` | Ring diameter, in logical pixels |
+| `ring_thickness` | `5` | Ring thickness, in logical pixels |
+| `icon_size` | `26` | Size of the icon inside the ring |
+| `percent_size` | `15` | Percentage font size |
+| `name_size` | `11` | Device name font size |
+| `low_threshold` | `20` | Low-battery threshold, in percent |
+| `color` | `primary` | Ring fill color |
+| `low_color` | `error` | Ring and percentage color at low battery |
+| `track_color` | `surface_container_highest` | Color of the unfilled part of the ring |
+| `icon_color` | `on_surface` | Icon color |
+| `sort` | `kind` | Order: `kind`, `battery`, or `name` |
+| `max_devices` | `0` | Maximum number of rings; `0` means all |
+| `include_usb_peripherals` | `false` | Add non-Bluetooth peripherals from UPower |
 
-### Точные цвета iOS
+### Exact iOS colors
 
-По умолчанию кольцо следует палитре Noctalia (`primary` / `error`). Если нужны
-классические зелёный и красный из iOS, задайте в настройках виджета:
+By default, the ring follows the Noctalia palette (`primary` / `error`). To use
+the classic green and red colors from iOS, set the following widget settings:
 
 ```toml
 [desktop_widgets.widget.bluetooth_devices.settings]
@@ -87,45 +87,46 @@ track_color = "#34C75933"
 icon_color  = "#FFFFFF"
 ```
 
-## Проверка и отладка
+## Testing and debugging
 
 ```bash
-# принудительно обновить данные
+# Force a data refresh
 noctalia msg plugin shdwsl/umbriel-bluetooth-status:devices all refresh
 
-# посмотреть состояние в логе
+# Show the current state in the log
 noctalia msg plugin shdwsl/umbriel-bluetooth-status:devices all status
 
-# включить/выключить демо-устройства (iPhone, наушники, часы)
+# Enable/disable demo devices (iPhone, headphones, and watch)
 noctalia msg plugin shdwsl/umbriel-bluetooth-status:devices all demo on
 noctalia msg plugin shdwsl/umbriel-bluetooth-status:devices all demo off
 ```
 
-Клик по виджету также обновляет данные.
+Clicking the widget also refreshes its data.
 
-## Как читаются данные
+## How data is read
 
 1. `busctl --system --json=short call org.bluez / org.freedesktop.DBus.ObjectManager GetManagedObjects`
-2. Из `org.bluez.Device1` берутся только `Connected = true`: адрес, `Alias`,
-   `Icon`. `org.bluez.Battery1.Percentage` даёт заряд.
-3. Если у подключённого устройства нет `Battery1`, виджет читает дерево UPower
-   и сопоставляет устройства по `NativePath` (адрес Bluetooth) или `Model`.
-4. При `include_usb_peripherals = true` в список добавляются периферийные
-   устройства UPower, не найденные в BlueZ.
+2. Only devices with `Connected = true` are taken from `org.bluez.Device1`,
+   including their address, `Alias`, and `Icon`. The battery level comes from
+   `org.bluez.Battery1.Percentage`.
+3. If a connected device has no `Battery1`, the widget reads the UPower device
+   tree and matches devices by `NativePath` (Bluetooth address) or `Model`.
+4. When `include_usb_peripherals = true`, UPower peripherals not found in BlueZ
+   are added to the list.
 
-Устройство исчезает из виджета, когда BlueZ сообщает `Connected = false`:
-у большинства устройств заряд перестаёт публиковаться в отключённом состоянии.
+A device disappears from the widget when BlueZ reports `Connected = false`:
+most devices stop publishing their battery level while disconnected.
 
-## Структура
+## Structure
 
 ```
-plugin.toml        манифест и схема настроек
-desktop.luau       отрисовка колец и пустых состояний
-lib/bluez.luau     чтение BlueZ/UPower, классификация устройств, сортировка
+plugin.toml        manifest and settings schema
+desktop.luau       ring rendering and empty states
+lib/bluez.luau     BlueZ/UPower reading, device classification, and sorting
 translations/      en + ru
-screenshot.webp    пример в демо-режиме
+screenshot.webp    demo-mode example
 ```
 
-## Лицензия
+## License
 
 MIT
