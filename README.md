@@ -8,6 +8,7 @@
 | --- | --- |
 | `shdwsl/llm-usage` | Оставшиеся лимиты Codex, Synthetic, Google AI Pro и OpenRouter |
 | `shdwsl/umbriel-bluetooth-status` | Заряд подключённых Bluetooth-устройств на рабочем столе |
+| `shdwsl/action-status` | Запущенные и недавно завершённые пайплайны Gitea Actions и GitHub Actions |
 
 ## Установка из GitHub
 
@@ -15,6 +16,7 @@
 noctalia msg plugins source add shdwsl git https://github.com/shdwsl/umbriel-plugins.git
 noctalia msg plugins enable shdwsl/llm-usage
 noctalia msg plugins enable shdwsl/umbriel-bluetooth-status
+noctalia msg plugins enable shdwsl/action-status
 ```
 
 Обновление source и включённых плагинов:

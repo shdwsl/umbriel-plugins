@@ -1,0 +1,76 @@
+id = "shdwsl/action-status"
+name = "Action Status"
+version = "0.1.0"
+plugin_api = 55
+author = "shdwsl"
+license = "MIT"
+icon = "activity"
+description = "Desktop widget showing currently running Gitea Actions and GitHub Actions pipelines."
+tags = ["desktop", "actions", "ci", "gitea", "github", "utility"]
+dependencies = ["gh", "gt", "xdg-open"]
+
+# ── Polling and repositories ──
+
+[[setting]]
+key = "refresh_seconds"
+type = "int"
+label_key = "settings.refresh_seconds.label"
+description_key = "settings.refresh_seconds.description"
+default = 15
+min = 5
+max = 300
+step = 5
+
+[[setting]]
+key = "github_repos"
+type = "string_list"
+label_key = "settings.github_repos.label"
+description_key = "settings.github_repos.description"
+default = []
+
+[[setting]]
+key = "gitea_repos"
+type = "string_list"
+label_key = "settings.gitea_repos.label"
+description_key = "settings.gitea_repos.description"
+default = []
+
+# ── Entries ──
+
+[[desktop_widget]]
+id = "status"
+entry = "desktop.luau"
+
+  [[desktop_widget.setting]]
+  key = "show_completed"
+  type = "bool"
+  label_key = "settings.show_completed.label"
+  description_key = "settings.show_completed.description"
+  default = true
+
+  [[desktop_widget.setting]]
+  key = "max_pipelines"
+  type = "int"
+  label_key = "settings.max_pipelines.label"
+  description_key = "settings.max_pipelines.description"
+  default = 5
+  min = 1
+  max = 20
+
+  [[desktop_widget.setting]]
+  key = "width"
+  type = "int"
+  label_key = "settings.width.label"
+  description_key = "settings.width.description"
+  default = 300
+  min = 180
+  max = 520
+
+  [[desktop_widget.setting]]
+  key = "font_size"
+  type = "int"
+  label_key = "settings.font_size.label"
+  description_key = "settings.font_size.description"
+  default = 12
+  min = 9
+  max = 20
