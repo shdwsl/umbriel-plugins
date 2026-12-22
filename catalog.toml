@@ -2,6 +2,20 @@
 # Commit this file: Noctalia reads it when scanning this plugin source.
 
 [[plugin]]
+id = "shdwsl/action-status"
+name = "Action Status"
+version = "0.1.0"
+updated_at = 1797930861
+added_at = 1797930861
+author = "shdwsl"
+license = "MIT"
+icon = "activity"
+description = "Desktop widget showing currently running Gitea Actions and GitHub Actions pipelines."
+plugin_api = 55
+tags = ["desktop", "actions", "ci", "gitea", "github", "utility"]
+dependencies = ["gh", "gt", "xdg-open"]
+
+[[plugin]]
 id = "shdwsl/llm-usage"
 name = "LLM Usage"
 version = "0.1.0"
