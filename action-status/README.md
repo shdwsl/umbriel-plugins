@@ -1,7 +1,7 @@
 # Action Status — Desktop Widget for Noctalia (Umbriel)
 
 A desktop widget that shows currently running Gitea Actions and GitHub Actions
-pipelines in a single column. Each row names the provider, run number,
+pipelines in a single column. Each row shows a provider icon, run number,
 repository, workflow and current step; clicking a row opens the run in the
 browser.
 
@@ -15,9 +15,9 @@ browser.
   cancelled, skipped) when **Show completed pipelines** is enabled.
 - Sorts pipelines by start time, newest first; active runs are never pushed out
   by newer completed runs.
-- Shows the provider label (`gitea` / `github`), the run number, the repository
-  (`owner/repo`), the workflow name and either the current step or the final
-  result.
+- Shows a provider icon (`brand-git` for Gitea, `brand-github` for GitHub),
+  the run number, the repository (`owner/repo`), the workflow name and either
+  the current step or the final result.
 - Click any row to open the run URL through `xdg-open`.
 - Limits the number of visible pipelines in the widget settings.
 - Shows a "gh and gt are required" message only when neither CLI is installed;

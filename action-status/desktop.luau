@@ -563,13 +563,12 @@ end
 local function renderPipeline(run, settings)
   local fontSize = settings.fontSize
   local providerColor = run.provider == "github" and "primary" or "secondary"
+  local providerGlyph = run.provider == "github" and "brand-github" or "brand-git"
   local topChildren = {
-    ui.label({
-      text = run.provider,
-      fontSize = math.max(8, fontSize - 3),
-      fontWeight = "bold",
+    ui.glyph({
+      name = providerGlyph,
+      size = math.max(12, fontSize + 1),
       color = providerColor,
-      maxLines = 1,
     }),
     ui.label({
       text = "#" .. tostring(run.number),
