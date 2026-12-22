@@ -1,6 +1,6 @@
 id = "shdwsl/action-status"
 name = "Action Status"
-version = "0.1.0"
+version = "0.2.0"
 plugin_api = 55
 author = "shdwsl"
 license = "MIT"
