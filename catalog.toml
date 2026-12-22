@@ -4,8 +4,8 @@
 [[plugin]]
 id = "shdwsl/action-status"
 name = "Action Status"
-version = "0.2.0"
-updated_at = 1797941520
+version = "0.3.0"
+updated_at = 1797941865
 added_at = 1797930861
 author = "shdwsl"
 license = "MIT"
