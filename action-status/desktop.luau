@@ -578,17 +578,14 @@ local function renderPipeline(run, settings)
       color = "on_surface",
       maxLines = 1,
     }),
-  }
-
-  if run.workflow ~= "" then
-    table.insert(topChildren, ui.label({
-      text = run.workflow,
-      fontSize = math.max(8, fontSize - 2),
+    ui.label({
+      text = run.repo,
+      fontSize = math.max(9, fontSize - 1),
       color = "on_surface_variant",
       maxLines = 1,
       flexGrow = 1,
-    }))
-  end
+    }),
+  }
 
   local status = bottomInfo(run)
   local bottomChildren = {}
@@ -608,6 +605,26 @@ local function renderPipeline(run, settings)
     maxWidth = math.max(80, settings.width - 40),
   }))
 
+  local rowChildren = {
+    ui.row({
+      gap = 6,
+      align = "center",
+    }, topChildren),
+  }
+  if run.workflow ~= "" then
+    table.insert(rowChildren, ui.label({
+      text = run.workflow,
+      fontSize = math.max(8, fontSize - 2),
+      color = "on_surface_variant",
+      maxLines = 1,
+      maxWidth = math.max(80, settings.width - 24),
+    }))
+  end
+  table.insert(rowChildren, ui.row({
+    gap = 4,
+    align = "center",
+  }, bottomChildren))
+
   return ui.column({
     key = run.provider .. ":" .. run.repo .. ":" .. run.id,
     width = settings.width,
@@ -620,16 +637,7 @@ local function renderPipeline(run, settings)
     onClick = function()
       openUrl(run.url)
     end,
-  }, {
-    ui.row({
-      gap = 6,
-      align = "center",
-    }, topChildren),
-    ui.row({
-      gap = 4,
-      align = "center",
-    }, bottomChildren),
-  })
+  }, rowChildren)
 end
 
 local function render()
