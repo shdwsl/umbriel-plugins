@@ -2,12 +2,23 @@
 -- Action Status desktop widget.
 --
 -- Shows currently running gitea and github Actions pipelines in one column.
+-- Repositories are discovered automatically through gt/gh: all non-archived
+-- repositories are watched, with no per-repository configuration.
 -- Data comes from the gt and gh CLIs; if neither is installed the widget
 -- explains that both are required, but it stays quiet when only one is missing.
 --
 -- Test hooks:
 --   noctalia msg plugin shdwsl/action-status:status all refresh
 --   noctalia msg plugin shdwsl/action-status:status all status
+
+local REPO_LIST_TTL_MS = 60 * 1000
+local RUN_CACHE_TTL_MS = 2 * 60 * 1000
+local REPO_LIST_TIMEOUT_MS = 20000
+local RUN_LIST_TIMEOUT_MS = 20000
+local RUN_VIEW_TIMEOUT_MS = 20000
+local REPO_FETCH_CONCURRENCY = 6
+local DETAIL_FETCH_CONCURRENCY = 4
+local LIST_LIMIT = 50
 
 local state = {
   hasGt = false,
@@ -16,7 +27,14 @@ local state = {
   busy = false,
   generation = 0,
   pipelines = {},
+  repoCount = 0,
   error = "",
+}
+
+local cache = {
+  gh = { repos = {}, fetchedAt = 0, loaded = false },
+  gt = { repos = {}, fetchedAt = 0, loaded = false },
+  runs = {},
 }
 
 local lastLoggedError = ""
@@ -52,8 +70,24 @@ local function firstLine(value)
   return line or text
 end
 
+local function nowMs()
+  if type(noctalia.nowMs) == "function" then
+    local ok, value = pcall(noctalia.nowMs)
+    if ok and type(value) == "number" then
+      return value
+    end
+  end
+  return os.time() * 1000
+end
+
 local function isActiveStatus(status)
   return status ~= "" and not TERMINAL_STATUS[status]
+end
+
+local function isIgnorableError(message)
+  local text = lower(message)
+  return string.find(text, "404", 1, true) ~= nil
+    or string.find(text, "not found", 1, true) ~= nil
 end
 
 local function parseIsoTime(value)
@@ -79,35 +113,6 @@ local function parseIsoTime(value)
   return 0
 end
 
-local function readStringList(key)
-  local value = noctalia.getConfig(key)
-  local list = {}
-  local seen = {}
-
-  local function add(item)
-    if type(item) ~= "string" then
-      return
-    end
-    local text = trim(item)
-    if text ~= "" and not seen[text] then
-      seen[text] = true
-      table.insert(list, text)
-    end
-  end
-
-  if type(value) == "table" then
-    for _, item in ipairs(value) do
-      add(item)
-    end
-  elseif type(value) == "string" then
-    for item in string.gmatch(value, "[^\n,]+") do
-      add(item)
-    end
-  end
-
-  return list
-end
-
 local function readSettings()
   return {
     refreshSeconds = clamp(tonumber(noctalia.getConfig("refresh_seconds")) or 15, 5, 300),
@@ -115,8 +120,6 @@ local function readSettings()
     maxPipelines = clamp(math.floor(tonumber(noctalia.getConfig("max_pipelines")) or 5), 1, 20),
     width = clamp(math.floor(tonumber(noctalia.getConfig("width")) or 300), 180, 520),
     fontSize = clamp(math.floor(tonumber(noctalia.getConfig("font_size")) or 12), 9, 20),
-    githubRepos = readStringList("github_repos"),
-    giteaRepos = readStringList("gitea_repos"),
   }
 end
 
@@ -131,16 +134,6 @@ end
 local function detectTools()
   state.hasGh = commandExists("gh")
   state.hasGt = commandExists("gt")
-end
-
-local function hasConfiguredTargets(settings)
-  if state.hasGh and #settings.githubRepos > 0 then
-    return true
-  end
-  if state.hasGt and #settings.giteaRepos > 0 then
-    return true
-  end
-  return false
 end
 
 local function openUrl(url)
@@ -193,6 +186,72 @@ local function runJson(argv, timeoutMs, callback)
   end
 end
 
+-- Runs asynchronous tasks with a bounded number in flight at once.
+local function runPool(tasks, limit, worker, onDone)
+  local total = #tasks
+  if total == 0 then
+    onDone()
+    return
+  end
+
+  local nextIndex = 0
+  local active = 0
+  local completed = 0
+  local pumping = false
+  local needsPump = false
+  local finished = false
+  local pump
+
+  local function finishAll()
+    if not finished and completed == total then
+      finished = true
+      onDone()
+    end
+  end
+
+  local function onTaskDone()
+    active = active - 1
+    completed = completed + 1
+    if completed == total then
+      finishAll()
+      return
+    end
+    if pumping then
+      needsPump = true
+    else
+      pump()
+    end
+  end
+
+  pump = function()
+    if pumping then
+      needsPump = true
+      return
+    end
+    pumping = true
+    while active < limit and nextIndex < total and not finished do
+      nextIndex = nextIndex + 1
+      local task = tasks[nextIndex]
+      active = active + 1
+      local done = false
+      worker(task, function()
+        if done then
+          return
+        end
+        done = true
+        onTaskDone()
+      end)
+    end
+    pumping = false
+    if needsPump and not finished then
+      needsPump = false
+      pump()
+    end
+  end
+
+  pump()
+end
+
 local function normalizeGithubRun(raw, repo)
   local startedRaw = tostring(raw.startedAt or raw.createdAt or "")
   return {
@@ -233,30 +292,79 @@ local function isRunActive(run)
   return isActiveStatus(run.status)
 end
 
-local function fetchRuns(provider, repo, generation, showCompleted, callback)
+local function fetchRepos(provider, callback)
+  local argv
+  if provider == "github" then
+    argv = {
+      "gh", "repo", "list",
+      "--limit", "1000",
+      "--no-archived",
+      "--json", "nameWithOwner,pushedAt",
+    }
+  else
+    argv = {
+      "gt", "repo", "list",
+      "--limit", "1000",
+      "--no-archived",
+      "--json", "full_name,actions_enabled,updated_at",
+    }
+  end
+
+  runJson(argv, REPO_LIST_TIMEOUT_MS, function(decoded, errorMessage)
+    if decoded == nil then
+      callback(nil, errorMessage)
+      return
+    end
+
+    local repos = {}
+    if type(decoded) == "table" then
+      for _, raw in ipairs(decoded) do
+        if type(raw) == "table" then
+          if provider == "github" then
+            local name = trim(raw.nameWithOwner)
+            if name ~= "" then
+              table.insert(repos, {
+                repo = name,
+                version = tostring(raw.pushedAt or ""),
+              })
+            end
+          else
+            local name = trim(raw.full_name)
+            if name ~= "" and raw.actions_enabled ~= false then
+              table.insert(repos, {
+                repo = name,
+                version = tostring(raw.updated_at or ""),
+              })
+            end
+          end
+        end
+      end
+    end
+    callback(repos, nil)
+  end)
+end
+
+local function fetchRuns(provider, repo, showCompleted, callback)
   local argv
   if provider == "github" then
     argv = {
       "gh", "run", "list",
       "-R", repo,
-      "--limit", "100",
+      "--limit", tostring(LIST_LIMIT),
       "--json", "databaseId,number,status,conclusion,workflowName,displayTitle,createdAt,startedAt,url",
     }
   else
     argv = {
       "gt", "run", "list",
       "-R", repo,
-      "--limit", "100",
+      "--limit", tostring(LIST_LIMIT),
       "--json", "id,run_number,status,conclusion,workflow,title,created_at,started_at,url",
     }
   end
 
-  runJson(argv, 20000, function(decoded, errorMessage)
-    if generation ~= state.generation then
-      return
-    end
+  runJson(argv, RUN_LIST_TIMEOUT_MS, function(decoded, errorMessage)
     if decoded == nil then
-      callback({}, errorMessage)
+      callback(nil, errorMessage)
       return
     end
 
@@ -313,27 +421,47 @@ local function extractCurrentStep(jobs)
   return fallbackJob
 end
 
-local function fetchCurrentStep(run, generation, callback)
+local function fetchRunDetail(run, callback)
   local argv
   if run.provider == "github" then
-    argv = { "gh", "run", "view", run.id, "-R", run.repo, "--json", "jobs" }
+    argv = {
+      "gh", "run", "view", run.id,
+      "-R", run.repo,
+      "--json", "status,conclusion,jobs",
+    }
   else
-    argv = { "gt", "run", "view", run.id, "-R", run.repo, "--json", "jobs" }
+    argv = {
+      "gt", "run", "view", run.id,
+      "-R", run.repo,
+      "--json", "status,conclusion,jobs",
+    }
   end
 
-  runJson(argv, 20000, function(decoded, errorMessage)
-    if generation ~= state.generation then
-      return
-    end
+  runJson(argv, RUN_VIEW_TIMEOUT_MS, function(decoded, errorMessage)
     if decoded == nil then
-      callback("", errorMessage)
+      callback(errorMessage)
       return
     end
-    local jobs = decoded.jobs
-    if type(jobs) ~= "table" then
-      jobs = decoded
+
+    local status = lower(decoded.status)
+    if status ~= "" then
+      run.status = status
     end
-    callback(extractCurrentStep(jobs), nil)
+    local conclusion = lower(decoded.conclusion)
+    if conclusion ~= "" then
+      run.conclusion = conclusion
+    end
+
+    if isRunActive(run) then
+      local jobs = decoded.jobs
+      if type(jobs) ~= "table" then
+        jobs = decoded
+      end
+      run.step = extractCurrentStep(jobs)
+    else
+      run.step = ""
+    end
+    callback(nil)
   end)
 end
 
@@ -517,24 +645,22 @@ local function render()
       noctalia.tr("missing_tools_hint"),
       settings
     )
-  elseif not hasConfiguredTargets(settings) then
+  elseif #state.pipelines == 0 and state.error ~= "" then
     content = renderMessage(
-      "settings",
+      "alert-circle",
+      noctalia.tr("read_error"),
+      state.error,
+      settings
+    )
+  elseif state.repoCount == 0 then
+    content = renderMessage(
+      "folder-search",
       noctalia.tr("no_repos"),
       noctalia.tr("no_repos_hint"),
       settings
     )
   elseif #state.pipelines == 0 then
-    if state.error ~= "" then
-      content = renderMessage(
-        "alert-circle",
-        noctalia.tr("read_error"),
-        state.error,
-        settings
-      )
-    else
-      content = renderMessage("circle-check", noctalia.tr("no_running"), "", settings)
-    end
+    content = renderMessage("circle-check", noctalia.tr("no_running"), "", settings)
   else
     local rows = {}
     for _, run in ipairs(state.pipelines) do
@@ -550,10 +676,60 @@ local function render()
   desktopWidget.render(ui.column({ align = "start" }, { content }))
 end
 
-local function finishRefresh(pipelines, errors)
+local function sortByStart(runs)
+  table.sort(runs, function(a, b)
+    if a.startedAt ~= b.startedAt then
+      return a.startedAt > b.startedAt
+    end
+    if a.startedRaw ~= b.startedRaw then
+      return a.startedRaw > b.startedRaw
+    end
+    if a.provider ~= b.provider then
+      return a.provider < b.provider
+    end
+    return a.id < b.id
+  end)
+end
+
+local function selectPipelines(repoSpecs, settings)
+  local activeRuns = {}
+  local completedRuns = {}
+
+  for _, spec in ipairs(repoSpecs) do
+    local entry = cache.runs[spec.provider .. ":" .. spec.repo]
+    if type(entry) == "table" and type(entry.runs) == "table" then
+      for _, run in ipairs(entry.runs) do
+        if isRunActive(run) then
+          table.insert(activeRuns, run)
+        elseif settings.showCompleted then
+          table.insert(completedRuns, run)
+        end
+      end
+    end
+  end
+
+  sortByStart(activeRuns)
+  sortByStart(completedRuns)
+
+  local selected = {}
+  for i = 1, math.min(#activeRuns, settings.maxPipelines) do
+    table.insert(selected, activeRuns[i])
+  end
+  local slots = settings.maxPipelines - #selected
+  if slots > 0 then
+    for i = 1, math.min(#completedRuns, slots) do
+      table.insert(selected, completedRuns[i])
+    end
+  end
+  sortByStart(selected)
+  return selected
+end
+
+local function finishRefresh(pipelines, errors, targetCount)
   state.busy = false
   state.loaded = true
   state.pipelines = pipelines
+  state.repoCount = targetCount or 0
 
   if #errors > 0 and #pipelines == 0 then
     state.error = errors[1]
@@ -582,28 +758,7 @@ local function refresh()
     state.busy = false
     state.loaded = true
     state.pipelines = {}
-    state.error = ""
-    render()
-    return
-  end
-
-  local tasks = {}
-  if state.hasGh then
-    for _, repo in ipairs(settings.githubRepos) do
-      table.insert(tasks, { provider = "github", repo = repo })
-    end
-  end
-  if state.hasGt then
-    for _, repo in ipairs(settings.giteaRepos) do
-      table.insert(tasks, { provider = "gitea", repo = repo })
-    end
-  end
-
-  if #tasks == 0 then
-    state.generation = state.generation + 1
-    state.busy = false
-    state.loaded = true
-    state.pipelines = {}
+    state.repoCount = 0
     state.error = ""
     render()
     return
@@ -612,118 +767,162 @@ local function refresh()
   state.busy = true
   state.generation = state.generation + 1
   local generation = state.generation
-  local remaining = #tasks
-  local collected = {}
+  local now = nowMs()
   local errors = {}
 
-  local function sortByStart(runs)
-    table.sort(runs, function(a, b)
-      if a.startedAt ~= b.startedAt then
-        return a.startedAt > b.startedAt
-      end
-      if a.startedRaw ~= b.startedRaw then
-        return a.startedRaw > b.startedRaw
-      end
-      if a.provider ~= b.provider then
-        return a.provider < b.provider
-      end
-      return a.id < b.id
-    end)
+  local discoveryTasks = {}
+  if state.hasGh and (not cache.gh.loaded or now - cache.gh.fetchedAt >= REPO_LIST_TTL_MS) then
+    table.insert(discoveryTasks, "github")
+  end
+  if state.hasGt and (not cache.gt.loaded or now - cache.gt.fetchedAt >= REPO_LIST_TTL_MS) then
+    table.insert(discoveryTasks, "gitea")
   end
 
-  local function startStepLookups()
-    if #collected == 0 then
-      finishRefresh({}, errors)
+  local function collectRepoSpecs()
+    local specs = {}
+    if state.hasGh then
+      for _, repo in ipairs(cache.gh.repos) do
+        table.insert(specs, {
+          provider = "github",
+          repo = repo.repo,
+          version = repo.version,
+        })
+      end
+    end
+    if state.hasGt then
+      for _, repo in ipairs(cache.gt.repos) do
+        table.insert(specs, {
+          provider = "gitea",
+          repo = repo.repo,
+          version = repo.version,
+        })
+      end
+    end
+    return specs
+  end
+
+  local function afterDiscovery()
+    if generation ~= state.generation then
       return
     end
 
-    local pending = #collected
-    local function stepDone()
-      pending = pending - 1
-      if pending == 0 then
-        finishRefresh(collected, errors)
+    local repoSpecs = collectRepoSpecs()
+    local fetchTasks = {}
+    for _, spec in ipairs(repoSpecs) do
+      local key = spec.provider .. ":" .. spec.repo
+      local entry = cache.runs[key]
+      local changed = entry ~= nil and spec.version ~= "" and entry.version ~= spec.version
+      local expired = entry == nil or (now - entry.fetchedAt >= RUN_CACHE_TTL_MS)
+      if entry == nil or changed or expired then
+        table.insert(fetchTasks, spec)
       end
     end
 
-    for _, run in ipairs(collected) do
-      if not isRunActive(run) then
-        stepDone()
-      else
-        fetchCurrentStep(run, generation, function(step, errorMessage)
+    local function afterRunLists()
+      if generation ~= state.generation then
+        return
+      end
+
+      local activeRuns = {}
+      for _, spec in ipairs(repoSpecs) do
+        local entry = cache.runs[spec.provider .. ":" .. spec.repo]
+        if type(entry) == "table" and type(entry.runs) == "table" then
+          for _, run in ipairs(entry.runs) do
+            if isRunActive(run) then
+              table.insert(activeRuns, run)
+            end
+          end
+        end
+      end
+
+      runPool(activeRuns, DETAIL_FETCH_CONCURRENCY, function(run, done)
+        fetchRunDetail(run, function(errorMessage)
           if generation ~= state.generation then
+            done()
             return
           end
           if errorMessage ~= nil and errorMessage ~= "" then
             noctalia.log("action status: " .. run.provider .. " run " .. run.id .. ": " .. errorMessage)
           end
-          run.step = step or ""
-          stepDone()
+          done()
         end)
-      end
+      end, function()
+        if generation ~= state.generation then
+          return
+        end
+        local selected = selectPipelines(repoSpecs, settings)
+        finishRefresh(selected, errors, #repoSpecs)
+      end)
     end
+
+    runPool(fetchTasks, REPO_FETCH_CONCURRENCY, function(spec, done)
+      local key = spec.provider .. ":" .. spec.repo
+      fetchRuns(spec.provider, spec.repo, settings.showCompleted, function(runs, errorMessage)
+        if generation ~= state.generation then
+          done()
+          return
+        end
+
+        local errorText = errorMessage
+        if errorText ~= nil and errorText ~= "" then
+          if isIgnorableError(errorText) then
+            errorText = nil
+          else
+            table.insert(errors, errorText)
+          end
+        end
+
+        local previous = cache.runs[key]
+        cache.runs[key] = {
+          fetchedAt = now,
+          version = spec.version,
+          runs = runs or (previous ~= nil and previous.runs) or {},
+          error = errorText or "",
+        }
+        done()
+      end)
+    end, afterRunLists)
   end
 
-  local function onListDone()
-    remaining = remaining - 1
-    if remaining > 0 or generation ~= state.generation then
-      return
-    end
-
-    local activeRuns = {}
-    local completedRuns = {}
-    for _, run in ipairs(collected) do
-      if isRunActive(run) then
-        table.insert(activeRuns, run)
-      elseif settings.showCompleted then
-        table.insert(completedRuns, run)
-      end
-    end
-    sortByStart(activeRuns)
-    sortByStart(completedRuns)
-
-    local selected = {}
-    for i = 1, math.min(#activeRuns, settings.maxPipelines) do
-      table.insert(selected, activeRuns[i])
-    end
-    local slots = settings.maxPipelines - #selected
-    if slots > 0 then
-      for i = 1, math.min(#completedRuns, slots) do
-        table.insert(selected, completedRuns[i])
-      end
-    end
-    sortByStart(selected)
-    collected = selected
-
-    startStepLookups()
+  if #discoveryTasks == 0 then
+    afterDiscovery()
+    return
   end
 
-  for _, task in ipairs(tasks) do
-    fetchRuns(task.provider, task.repo, generation, settings.showCompleted, function(runs, errorMessage)
+  runPool(discoveryTasks, 2, function(provider, done)
+    fetchRepos(provider, function(repos, errorMessage)
       if generation ~= state.generation then
+        done()
         return
       end
-      if errorMessage ~= nil and errorMessage ~= "" then
+      local slot = provider == "github" and cache.gh or cache.gt
+      if repos ~= nil then
+        slot.repos = repos
+        slot.fetchedAt = now
+        slot.loaded = true
+      elseif errorMessage ~= nil and errorMessage ~= "" and not slot.loaded then
         table.insert(errors, errorMessage)
       end
-      for _, run in ipairs(runs) do
-        table.insert(collected, run)
-      end
-      onListDone()
+      done()
     end)
-  end
+  end, afterDiscovery)
 end
 
 function onIpc(event, payload)
   if event == "refresh" then
     state.generation = state.generation + 1
     state.busy = false
+    cache.runs = {}
+    cache.gh.fetchedAt = 0
+    cache.gt.fetchedAt = 0
     refresh()
   elseif event == "status" then
     noctalia.log(string.format(
-      "action status: gh=%s gt=%s pipelines=%d busy=%s error=%s",
+      "action status: gh=%s gt=%s pipelines=%d repos=%d busy=%s error=%s",
       tostring(state.hasGh),
       tostring(state.hasGt),
       #state.pipelines,
+      state.repoCount,
       tostring(state.busy),
       state.error
     ))
@@ -733,6 +932,9 @@ end
 function onConfigChanged()
   state.generation = state.generation + 1
   state.busy = false
+  cache.runs = {}
+  cache.gh.fetchedAt = 0
+  cache.gt.fetchedAt = 0
   noctalia.setUpdateInterval(readSettings().refreshSeconds * 1000)
   detectTools()
   render()

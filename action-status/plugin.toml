@@ -9,7 +9,7 @@ description = "Desktop widget showing currently running Gitea Actions and GitHub
 tags = ["desktop", "actions", "ci", "gitea", "github", "utility"]
 dependencies = ["gh", "gt", "xdg-open"]
 
-# ── Polling and repositories ──
+# ── Polling ──
 
 [[setting]]
 key = "refresh_seconds"
@@ -20,20 +20,6 @@ default = 15
 min = 5
 max = 300
 step = 5
-
-[[setting]]
-key = "github_repos"
-type = "string_list"
-label_key = "settings.github_repos.label"
-description_key = "settings.github_repos.description"
-default = []
-
-[[setting]]
-key = "gitea_repos"
-type = "string_list"
-label_key = "settings.gitea_repos.label"
-description_key = "settings.gitea_repos.description"
-default = []
 
 # ── Entries ──
 

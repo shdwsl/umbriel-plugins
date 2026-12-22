@@ -6,6 +6,8 @@ and current step; clicking a row opens the run in the browser.
 
 ## Features
 
+- Automatically discovers all non-archived repositories through `gt` / `gh` -
+  no per-repository configuration is needed.
 - Lists active (queued, waiting or running) workflow runs from Gitea Actions via
   `gt` and GitHub Actions via `gh`.
 - Also shows recently finished pipelines with their result (successful, failed,
@@ -46,8 +48,6 @@ Plugin settings (under **Settings → Plugins → Action Status**):
 | Key | Default | Description |
 | --- | --- | --- |
 | `refresh_seconds` | `15` | How often to re-read running pipelines, in seconds |
-| `github_repos` | `[]` | GitHub repositories to watch, e.g. `shdwsl/umbriel-plugins` or `ghe.example.com/owner/repo` |
-| `gitea_repos` | `[]` | Gitea repositories to watch, e.g. `shdwsl/gt-cli-widget` (uses `gt`'s default host) |
 
 Desktop widget settings (in the desktop widget inspector):
 
@@ -57,15 +57,6 @@ Desktop widget settings (in the desktop widget inspector):
 | `max_pipelines` | `5` | Maximum number of pipelines to show |
 | `width` | `300` | Widget content width in logical pixels |
 | `font_size` | `12` | Base font size |
-
-Example plugin settings:
-
-```toml
-[plugin.action_status.settings]
-refresh_seconds = 15
-github_repos = ["shdwsl/umbriel-plugins"]
-gitea_repos = ["shdwsl/gunterland", "shdwsl/knitty"]
-```
 
 ## Testing and debugging
 
@@ -81,16 +72,21 @@ Clicking a pipeline row opens its run page in the default browser.
 
 ## How data is read
 
-1. `gh run list --json …` and `gt run list --json …` are run once per
-   configured repository.
-2. Running runs are always kept first; recently finished runs fill the
+1. `gh repo list --json …` and `gt repo list --json …` discover non-archived
+   repositories automatically (Gitea repositories are filtered by
+   `actions_enabled`). The repository list is refreshed at most once a minute.
+2. Each repository's run list is cached for two minutes and re-read early when
+   its last push / update timestamp changes. Bounded concurrency keeps many
+   repositories from spawning dozens of processes at once.
+3. Running runs are always kept first; recently finished runs fill the
    remaining slots up to `max_pipelines` when **Show completed pipelines** is
    enabled.
-3. The selected runs are sorted by `startedAt` / `started_at` (newest first).
-4. For each running run, `gh run view <id> --json jobs` or
-   `gt run view <id> --json jobs` is used to find the step currently in
-   progress. For finished runs, the conclusion from the list output is shown
-   instead (successful, failed, cancelled, skipped).
+4. The selected runs are sorted by `startedAt` / `started_at` (newest first).
+5. Running runs are refreshed with `gh run view <id> --json status,conclusion,jobs`
+   or `gt run view <id> --json status,conclusion,jobs`, which provides both the
+   current step and the final result once they finish. For finished runs, the
+   conclusion from the list output is shown (successful, failed, cancelled,
+   skipped).
 
 ## Structure
 
