@@ -16,6 +16,10 @@ from typing import Any, Mapping, Optional
 
 MAX_EXPORT_BYTES = 1024 * 1024
 PI_AUTH_PATH = Path.home() / ".pi" / "agent" / "auth.json"
+OPENCODE_AUTH_PATHS = (
+    Path.home() / ".local" / "share" / "opencode" / "auth.json",
+    Path.home() / ".config" / "opencode" / "auth.json",
+)
 
 
 @dataclass(frozen=True)
@@ -222,6 +226,75 @@ def synthetic_api_key_from_export(data: bytes) -> str:
             continue
         key = str(value.get("key") or "").strip()
         if is_valid_api_key(key):
+            return key
+    return ""
+
+
+def _extract_token_from_auth_entry(entry: Any) -> str:
+    if isinstance(entry, str):
+        token = entry.strip()
+        return token if is_valid_api_key(token) else ""
+    if not isinstance(entry, Mapping):
+        return ""
+    entry_type = str(entry.get("type") or "").strip().lower()
+    if entry_type == "oauth":
+        token = str(entry.get("access") or "").strip()
+    elif entry_type in ("", "key", "api", "api_key"):
+        token = str(entry.get("key") or entry.get("apiKey") or entry.get("token") or "").strip()
+    else:
+        token = ""
+    return token if is_valid_api_key(token) else ""
+
+
+def opencode_go_api_key_from_auth_json(data: bytes) -> str:
+    """Extract OpenCode Go API key from pi or OpenCode auth.json."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except Exception:
+        return ""
+    if not isinstance(doc, dict):
+        return ""
+    for provider_key in ("opencode-go", "opencode"):
+        token = _extract_token_from_auth_entry(doc.get(provider_key))
+        if token:
+            return token
+    return ""
+
+
+def opencode_go_api_key_from_export(data: bytes) -> str:
+    """Extract OpenCode Go API key from `opencode auth export` JSON output."""
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except Exception:
+        return ""
+    if not isinstance(doc, list):
+        return ""
+    for target in ("opencode-go", "opencode"):
+        for entry in doc:
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("integrationID") != target or not entry.get("active"):
+                continue
+            token = _extract_token_from_auth_entry(entry.get("value"))
+            if token:
+                return token
+    return ""
+
+
+def load_opencode_go_local_key(paths: Optional[tuple[Path, ...]] = None) -> str:
+    """Discover OpenCode Go API key from pi and OpenCode local auth.json files."""
+    candidates = paths if paths is not None else (PI_AUTH_PATH, *OPENCODE_AUTH_PATHS)
+    for auth_path in candidates:
+        if not auth_path.is_file():
+            continue
+        try:
+            raw = auth_path.read_bytes()
+        except OSError:
+            continue
+        if len(raw) > MAX_EXPORT_BYTES:
+            continue
+        key = opencode_go_api_key_from_auth_json(raw)
+        if key:
             return key
     return ""
 

@@ -28,19 +28,24 @@ from backend.credentials import (
     credentials_from_token_response,
     export_opencode,
     is_valid_api_key,
+    load_opencode_go_local_key,
     load_pi_codex_credentials,
+    opencode_go_api_key_from_export,
     synthetic_api_key_from_export,
 )
 from backend.providers import (
     CODEX_USAGE_URL,
     GOOGLE_TEST_URL,
+    OPENCODE_GO_USAGE_URL,
     OPENROUTER_USAGE_URL,
     SYNTHETIC_USAGE_URL,
     is_google_usage_payload,
+    is_opencode_go_usage_payload,
     is_openrouter_credits_payload,
     is_synthetic_quota_payload,
     parse_codex,
     parse_google,
+    parse_opencode_go,
     parse_openrouter,
     parse_synthetic,
 )
@@ -49,6 +54,7 @@ from backend.secret_store import KWalletSecretStore, SecretStoreError
 from backend.transport import ProxyTransport, response_error
 
 OPENROUTER_KEY_ENTRY = "openrouter-api-key-v1"
+OPENCODE_GO_KEY_ENTRY = "opencode-go-api-key-v1"
 CODEX_TOKEN_ENTRY = "codex-device-tokens-v1-umbriel"
 CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 CODEX_AUTH_BASE = "https://auth.openai.com"
@@ -365,6 +371,95 @@ def _fetch_google(proxy: ProxySettings, password: str) -> dict[str, Any]:
     return snapshot
 
 
+def _fetch_opencode_go(
+    proxy: ProxySettings, password: str, store: KWalletSecretStore
+) -> dict[str, Any]:
+    key = ""
+    try:
+        stored = (store.read(OPENCODE_GO_KEY_ENTRY) or "").strip()
+    except SecretStoreError:
+        stored = ""
+
+    if stored:
+        if not is_valid_api_key(stored):
+            return {
+                "provider": "opencode_go",
+                "title": "OpenCode Go",
+                "ok": False,
+                "error": "Сохранённый ключ OpenCode Go некорректен. Сохраните ключ заново.",
+            }
+        key = stored
+
+    if not key:
+        key = load_opencode_go_local_key()
+
+    if not key and shutil.which("opencode"):
+        for integration in ("opencode-go", "opencode"):
+            raw, err = export_opencode(integration)
+            if not err and raw is not None:
+                key = opencode_go_api_key_from_export(raw)
+                if key:
+                    break
+
+    if not key:
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Ключ OpenCode Go не найден. Войдите в OpenCode/pi или сохраните API-ключ в панели настроек.",
+        }
+
+    transport = ProxyTransport()
+    if not transport.configure(proxy, password):
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Некорректные настройки прокси.",
+        }
+    resp = transport.send(OPENCODE_GO_USAGE_URL, headers={"Authorization": f"Bearer {key}"})
+    if not resp.error and resp.status == 401:
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Ключ OpenCode Go отклонён (HTTP 401). Проверьте API-ключ или вход в OpenCode.",
+        }
+    if not resp.error and resp.status == 403:
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Доступ запрещён (HTTP 403). Проверьте активную подписку OpenCode Go.",
+        }
+    if not resp.error and resp.status == 404:
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Лимиты OpenCode Go недоступны (HTTP 404). Проверьте подписку OpenCode Go.",
+        }
+    err = response_error(resp)
+    if err:
+        return {"provider": "opencode_go", "title": "OpenCode Go", "ok": False, "error": err}
+    payload = _parse_json_object(resp.body)
+    if not payload or not is_opencode_go_usage_payload(payload):
+        return {
+            "provider": "opencode_go",
+            "title": "OpenCode Go",
+            "ok": False,
+            "error": "Неизвестный формат ответа OpenCode Go. Данные не обновлены.",
+        }
+    snapshot = parse_opencode_go(payload)
+    snapshot["ok"] = True
+    snapshot["error"] = ""
+    snapshot["message"] = (
+        "OpenCode Go не вернул числовые лимиты для этого аккаунта." if not snapshot["windows"] else ""
+    )
+    snapshot["updatedAt"] = int(time.time())
+    return snapshot
+
+
 def _fetch_openrouter(
     proxy: ProxySettings, password: str, store: KWalletSecretStore
 ) -> dict[str, Any]:
@@ -445,8 +540,8 @@ def handle_fetch_all(request: Mapping[str, Any], store: KWalletSecretStore) -> d
 
     enabled = request.get("providers")
     if not isinstance(enabled, list):
-        enabled = ["codex", "synthetic", "google", "openrouter"]
-    order = [p for p in ("codex", "synthetic", "google", "openrouter") if p in enabled]
+        enabled = ["codex", "synthetic", "google", "opencode_go", "openrouter"]
+    order = [p for p in ("codex", "synthetic", "google", "opencode_go", "openrouter") if p in enabled]
     if not order:
         return {
             "ok": True,
@@ -462,6 +557,8 @@ def handle_fetch_all(request: Mapping[str, Any], store: KWalletSecretStore) -> d
             return _fetch_synthetic(proxy, password)
         if name == "google":
             return _fetch_google(proxy, password)
+        if name == "opencode_go":
+            return _fetch_opencode_go(proxy, password, store)
         if name == "openrouter":
             return _fetch_openrouter(proxy, password, store)
         return {"provider": name, "title": name, "ok": False, "error": "Неизвестный провайдер."}
@@ -501,6 +598,10 @@ def handle_test_proxy(request: Mapping[str, Any], store: KWalletSecretStore) -> 
         resp = transport.send(SYNTHETIC_USAGE_URL)
         reached = not resp.error and resp.status in (200, 401)
         ok_msg = "Прокси работает: HTTPS-соединение с Synthetic установлено."
+    elif target == "opencode_go":
+        resp = transport.send(OPENCODE_GO_USAGE_URL)
+        reached = not resp.error and resp.status in (200, 401, 403)
+        ok_msg = "Прокси работает: HTTPS-соединение с OpenCode Go установлено."
     elif target == "openrouter":
         resp = transport.send(OPENROUTER_USAGE_URL)
         reached = not resp.error and resp.status in (200, 401)
@@ -670,6 +771,31 @@ def handle_clear_openrouter_key(store: KWalletSecretStore) -> dict[str, Any]:
     return {"ok": True, "message": "Ключ OpenRouter удалён из KWallet."}
 
 
+def handle_save_opencode_go_key(
+    request: Mapping[str, Any], store: KWalletSecretStore
+) -> dict[str, Any]:
+    key = str(request.get("apiKey") or "").strip()
+    if not is_valid_api_key(key):
+        return {"ok": False, "message": "Некорректный формат API-ключа OpenCode Go."}
+    try:
+        saved = store.write(OPENCODE_GO_KEY_ENTRY, key)
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось сохранить ключ OpenCode Go в KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил сохранение ключа."}
+    return {"ok": True, "message": "Ключ OpenCode Go сохранён в KWallet (KDE AI Usage)."}
+
+
+def handle_clear_opencode_go_key(store: KWalletSecretStore) -> dict[str, Any]:
+    try:
+        saved = store.write(OPENCODE_GO_KEY_ENTRY, "")
+    except SecretStoreError:
+        return {"ok": False, "message": "Не удалось удалить ключ OpenCode Go из KWallet."}
+    if not saved:
+        return {"ok": False, "message": "KWallet отклонил удаление ключа."}
+    return {"ok": True, "message": "Ключ OpenCode Go удалён из KWallet."}
+
+
 def main() -> int:
     try:
         raw_input = sys.stdin.read()
@@ -691,6 +817,10 @@ def main() -> int:
         result = handle_save_openrouter_key(request, store)
     elif action == "clear_openrouter_key":
         result = handle_clear_openrouter_key(store)
+    elif action == "save_opencode_go_key":
+        result = handle_save_opencode_go_key(request, store)
+    elif action == "clear_opencode_go_key":
+        result = handle_clear_opencode_go_key(store)
     elif action == "codex_device_start":
         result = handle_codex_device_start(request, store)
     elif action == "codex_device_poll":

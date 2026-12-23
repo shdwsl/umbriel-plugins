@@ -6,7 +6,7 @@
 
 | ID | Описание |
 | --- | --- |
-| `shdwsl/llm-usage` | Оставшиеся лимиты Codex, Synthetic, Google AI Pro и OpenRouter |
+| `shdwsl/llm-usage` | Оставшиеся лимиты Codex, Synthetic, Google AI Pro, OpenCode Go и OpenRouter |
 | `shdwsl/umbriel-bluetooth-status` | Заряд подключённых Bluetooth-устройств на рабочем столе |
 | `shdwsl/action-status` | Запущенные и недавно завершённые пайплайны Gitea Actions и GitHub Actions по всем репозиториям |
 

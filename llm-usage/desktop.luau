@@ -1,7 +1,7 @@
 --!nonstrict
 -- Minimal, crisp desktop widget showing remaining limits for all enabled
 -- AI providers in one clean view:
---   - Subscription providers (Codex, Synthetic, Google AI Pro): label + % + progress bar
+--   - Subscription providers (Codex, Synthetic, Google AI Pro, OpenCode Go): label + % + progress bar
 --   - OpenRouter: just the dollar balance
 
 local STATE_SNAPSHOT = "llm_usage.snapshot"
@@ -96,6 +96,8 @@ local function shortLabel(provId, rawLabel)
     label = label:gsub("^Codex%s*·%s*", "")
   elseif provId == "synthetic" then
     label = label:gsub("^Synthetic%s*·%s*", "")
+  elseif provId == "opencode_go" then
+    label = label:gsub("^OpenCode Go%s*·%s*", "")
   end
   return label
 end

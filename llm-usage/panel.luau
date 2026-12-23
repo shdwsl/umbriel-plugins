@@ -10,8 +10,8 @@ local STATE_CMD = "llm_usage.cmd"
 local PROXY_TYPE_OPTIONS = { "HTTP CONNECT", "SOCKS5 (DNS на прокси)" }
 local PROXY_TYPE_VALUES = { "http", "socks5" }
 
-local TARGET_OPTIONS = { "Codex", "Synthetic", "Google AI Pro", "OpenRouter" }
-local TARGET_IDS = { "codex", "synthetic", "google", "openrouter" }
+local TARGET_OPTIONS = { "Codex", "Synthetic", "Google AI Pro", "OpenCode Go", "OpenRouter" }
+local TARGET_IDS = { "codex", "synthetic", "google", "opencode_go", "openrouter" }
 
 local INTERVAL_OPTIONS = { "1 мин", "3 мин", "5 мин", "10 мин", "15 мин", "30 мин", "60 мин" }
 local INTERVAL_VALUES = { 1, 3, 5, 10, 15, 30, 60 }
@@ -29,10 +29,12 @@ local draft = {
   enable_codex = true,
   enable_synthetic = true,
   enable_google = true,
+  enable_opencode_go = true,
   enable_openrouter = true,
 }
 
 local proxyPasswordDraft = ""
+local openCodeGoKeyDraft = ""
 local openRouterKeyDraft = ""
 local status = noctalia.state.get(STATE_PANEL_STATUS) or { busy = false, ok = true, message = "" }
 local codexAuth = noctalia.state.get(STATE_CODEX_AUTH) or { authorizing = false, userCode = "", url = "", message = "" }
@@ -50,6 +52,7 @@ local function syncDraftFromConfig(cfg)
   draft.enable_codex = cfg.enable_codex ~= false
   draft.enable_synthetic = cfg.enable_synthetic ~= false
   draft.enable_google = cfg.enable_google ~= false
+  draft.enable_opencode_go = cfg.enable_opencode_go ~= false
   draft.enable_openrouter = cfg.enable_openrouter ~= false
   inputRevision = inputRevision + 1
 end
@@ -78,6 +81,7 @@ local function buildSettingsPayload()
     enable_codex = draft.enable_codex,
     enable_synthetic = draft.enable_synthetic,
     enable_google = draft.enable_google,
+    enable_opencode_go = draft.enable_opencode_go,
     enable_openrouter = draft.enable_openrouter,
   }
 end
@@ -257,6 +261,30 @@ local function render()
       }),
     }),
 
+    -- ── OpenCode Go API Key → KWallet ──
+    section("OpenCode Go API Key → KWallet", ui.column({ gap = 6, align = "stretch" }, {
+      ui.input({
+        key = "opencode_go_key",
+        placeholder = "oc_sk_… (необязательно при входе в OpenCode/pi)",
+        onChange = "onOpenCodeGoKeyChanged",
+        onSubmit = "onSaveOpenCodeGoKey",
+      }),
+      ui.row({ gap = 8, justify = "end" }, {
+        ui.button({
+          text = "Удалить ключ",
+          variant = "destructive",
+          enabled = not status.busy,
+          onClick = "onClearOpenCodeGoKey",
+        }),
+        ui.button({
+          text = "Сохранить ключ",
+          variant = "secondary",
+          enabled = not status.busy,
+          onClick = "onSaveOpenCodeGoKey",
+        }),
+      }),
+    })),
+
     -- ── OpenRouter Management Key → KWallet ──
     section("OpenRouter Management Key → KWallet", ui.column({ gap = 6, align = "stretch" }, {
       ui.input({
@@ -295,6 +323,7 @@ local function render()
       providerToggleRow("Codex (ChatGPT / pi)", draft.enable_codex, "onToggleCodex"),
       providerToggleRow("Synthetic (synthetic.new)", draft.enable_synthetic, "onToggleSynthetic"),
       providerToggleRow("Google AI Pro (agy)", draft.enable_google, "onToggleGoogle"),
+      providerToggleRow("OpenCode Go", draft.enable_opencode_go, "onToggleOpenCodeGo"),
       providerToggleRow("OpenRouter", draft.enable_openrouter, "onToggleOpenRouter"),
       section("Интервал обновления", ui.select({
         options = INTERVAL_OPTIONS,
@@ -396,6 +425,12 @@ function onToggleGoogle(value)
   render()
 end
 
+function onToggleOpenCodeGo(value)
+  draft.enable_opencode_go = value == true or value == "true"
+  noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
+  render()
+end
+
 function onToggleOpenRouter(value)
   draft.enable_openrouter = value == true or value == "true"
   noctalia.state.set(STATE_CMD, { action = "save_settings", settings = buildSettingsPayload(), nonce = os.clock() })
@@ -421,6 +456,10 @@ end
 
 function onProxyPasswordChanged(value)
   proxyPasswordDraft = tostring(value or "")
+end
+
+function onOpenCodeGoKeyChanged(value)
+  openCodeGoKeyDraft = tostring(value or "")
 end
 
 function onOpenRouterKeyChanged(value)
@@ -452,6 +491,18 @@ function onSaveProxyPassword()
     settings = buildSettingsPayload(),
     nonce = os.clock(),
   })
+end
+
+function onSaveOpenCodeGoKey()
+  noctalia.state.set(STATE_CMD, {
+    action = "save_opencode_go_key",
+    apiKey = openCodeGoKeyDraft,
+    nonce = os.clock(),
+  })
+end
+
+function onClearOpenCodeGoKey()
+  noctalia.state.set(STATE_CMD, { action = "clear_opencode_go_key", nonce = os.clock() })
 end
 
 function onSaveOpenRouterKey()

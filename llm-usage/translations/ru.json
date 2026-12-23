@@ -34,6 +34,10 @@
       "label": "Google AI Pro (agy)",
       "description": "Показывать лимиты Gemini и Claude + GPT через Antigravity CLI (agy)."
     },
+    "enable_opencode_go": {
+      "label": "OpenCode Go",
+      "description": "Показывать 5-часовой, недельный и месячный лимиты OpenCode Go через ключ в KWallet или сессию OpenCode/pi."
+    },
     "enable_openrouter": {
       "label": "OpenRouter",
       "description": "Показывать остаток кредитов OpenRouter (требуется Management Key в KWallet)."

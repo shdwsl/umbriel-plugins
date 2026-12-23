@@ -32,6 +32,7 @@ ALLOWED_ENDPOINTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("chatgpt.com", "/backend-api/wham/usage"),
         ("api.synthetic.new", "/v2/quotas"),
+        ("opencode.ai", "/inference/go/v1/usage"),
         ("openrouter.ai", "/api/v1/credits"),
         ("daily-cloudcode-pa.googleapis.com", "/v1internal:loadCodeAssist"),
         ("auth.openai.com", "/oauth/token"),

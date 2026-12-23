@@ -1,11 +1,11 @@
 id = "shdwsl/llm-usage"
 name = "LLM Usage"
-version = "0.1.0"
+version = "0.2.0"
 plugin_api = 43
 author = "shdwsl"
 license = "MIT"
 icon = "gauge"
-description = "Unified desktop widget for Codex, Synthetic, Google AI Pro, and OpenRouter remaining limits over mandatory HTTP/SOCKS5 proxy."
+description = "Unified desktop widget for Codex, Synthetic, Google AI Pro, OpenCode Go, and OpenRouter remaining limits over mandatory HTTP/SOCKS5 proxy."
 tags = ["desktop", "ai", "proxy", "utility"]
 dependencies = ["python3"]
 
@@ -79,6 +79,13 @@ key = "enable_google"
 type = "bool"
 label_key = "settings.enable_google.label"
 description_key = "settings.enable_google.description"
+default = true
+
+[[setting]]
+key = "enable_opencode_go"
+type = "bool"
+label_key = "settings.enable_opencode_go.label"
+description_key = "settings.enable_opencode_go.description"
 default = true
 
 [[setting]]

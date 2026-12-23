@@ -18,20 +18,30 @@ from backend.credentials import (
     credentials_from_opencode_export,
     credentials_from_pi_auth,
     is_valid_api_key,
+    load_opencode_go_local_key,
+    opencode_go_api_key_from_auth_json,
+    opencode_go_api_key_from_export,
     synthetic_api_key_from_export,
 )
 from backend.providers import (
     format_usd,
     is_google_usage_payload,
+    is_opencode_go_usage_payload,
     is_openrouter_credits_payload,
     is_synthetic_quota_payload,
     parse_codex,
     parse_google,
+    parse_opencode_go,
     parse_openrouter,
     parse_synthetic,
 )
 from backend.proxy_settings import ProxySettings
 from backend.transport import ProxyTransport, allowed_destination
+from backend.usage_runner import (
+    OPENCODE_GO_KEY_ENTRY,
+    handle_clear_opencode_go_key,
+    handle_save_opencode_go_key,
+)
 
 
 def _make_self_signed_cert(tmp_dir: Path) -> tuple[Path, Path]:
@@ -90,6 +100,7 @@ class TransportPolicyTests(unittest.TestCase):
     def test_allowed_destinations(self) -> None:
         self.assertTrue(allowed_destination("https://chatgpt.com/backend-api/wham/usage"))
         self.assertTrue(allowed_destination("https://api.synthetic.new/v2/quotas"))
+        self.assertTrue(allowed_destination("https://opencode.ai/inference/go/v1/usage"))
         self.assertTrue(allowed_destination("https://openrouter.ai/api/v1/credits"))
         self.assertTrue(
             allowed_destination("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist")
@@ -327,6 +338,42 @@ class ProviderParsersTests(unittest.TestCase):
         self.assertAlmostEqual(snap["windows"][0]["remaining"], 60.0)
         self.assertEqual(snap["windows"][1]["id"], "google/gemini-weekly")
 
+    def test_opencode_go_parser(self) -> None:
+        payload = {
+            "usage": {
+                "rolling": {
+                    "status": "ok",
+                    "percent": 30,
+                    "resetsAt": "2026-12-23T15:00:00.000Z",
+                },
+                "weekly": {
+                    "status": "rate-limited",
+                    "percent": 100,
+                    "resetsAt": "2026-12-28T00:00:00.000Z",
+                },
+                "monthly": {
+                    "status": "ok",
+                    "percent": 45.5,
+                    "resetsAt": None,
+                },
+            }
+        }
+        self.assertTrue(is_opencode_go_usage_payload(payload))
+        snap = parse_opencode_go(payload)
+        self.assertEqual(snap["provider"], "opencode_go")
+        self.assertEqual(snap["title"], "OpenCode Go")
+        self.assertEqual(len(snap["windows"]), 3)
+        self.assertEqual(snap["windows"][0]["id"], "opencode_go/rolling")
+        self.assertEqual(snap["windows"][0]["label"], "5 ч")
+        self.assertAlmostEqual(snap["windows"][0]["remaining"], 70.0)
+        self.assertGreater(snap["windows"][0]["resetAt"], 0)
+        self.assertEqual(snap["windows"][1]["id"], "opencode_go/weekly")
+        self.assertAlmostEqual(snap["windows"][1]["remaining"], 0.0)
+        self.assertEqual(snap["windows"][1]["detail"], "Лимит исчерпан")
+        self.assertEqual(snap["windows"][2]["id"], "opencode_go/monthly")
+        self.assertAlmostEqual(snap["windows"][2]["remaining"], 54.5)
+        self.assertEqual(snap["windows"][2]["resetAt"], 0)
+
     def test_openrouter_parser(self) -> None:
         payload = {"data": {"total_credits": 20.0, "total_usage": 7.66}}
         self.assertTrue(is_openrouter_credits_payload(payload))
@@ -401,6 +448,59 @@ class CredentialsTests(unittest.TestCase):
         self.assertEqual(synthetic_api_key_from_export(payload), "syn_test_123")
         self.assertTrue(is_valid_api_key("sk-or-v1-abc123"))
         self.assertFalse(is_valid_api_key("bad key with space"))
+
+    def test_opencode_go_auth_json_and_export(self) -> None:
+        auth_payload = json.dumps(
+            {
+                "opencode": {"type": "api", "key": "oc_sk_fallback"},
+                "opencode-go": {"type": "api_key", "key": "oc_sk_go_primary"},
+            }
+        ).encode("utf-8")
+        self.assertEqual(opencode_go_api_key_from_auth_json(auth_payload), "oc_sk_go_primary")
+
+        export_payload = json.dumps(
+            [
+                {
+                    "integrationID": "opencode-go",
+                    "active": False,
+                    "value": {"type": "key", "key": "oc_sk_inactive"},
+                },
+                {
+                    "integrationID": "opencode",
+                    "active": True,
+                    "value": {"type": "key", "key": "oc_sk_active_fallback"},
+                },
+            ]
+        ).encode("utf-8")
+        self.assertEqual(opencode_go_api_key_from_export(export_payload), "oc_sk_active_fallback")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p1 = Path(tmp) / "missing.json"
+            p2 = Path(tmp) / "auth.json"
+            p2.write_bytes(auth_payload)
+            self.assertEqual(load_opencode_go_local_key((p1, p2)), "oc_sk_go_primary")
+
+    def test_opencode_go_key_handlers(self) -> None:
+        class MemoryStore:
+            def __init__(self) -> None:
+                self.data: dict[str, str] = {}
+
+            def read(self, key: str) -> str:
+                return self.data.get(key, "")
+
+            def write(self, key: str, value: str) -> bool:
+                self.data[key] = value
+                return True
+
+        store = MemoryStore()
+        bad = handle_save_opencode_go_key({"apiKey": "bad key"}, store)  # type: ignore[arg-type]
+        self.assertFalse(bad["ok"])
+        ok = handle_save_opencode_go_key({"apiKey": "oc_sk_valid_123"}, store)  # type: ignore[arg-type]
+        self.assertTrue(ok["ok"])
+        self.assertEqual(store.read(OPENCODE_GO_KEY_ENTRY), "oc_sk_valid_123")
+        cleared = handle_clear_opencode_go_key(store)  # type: ignore[arg-type]
+        self.assertTrue(cleared["ok"])
+        self.assertEqual(store.read(OPENCODE_GO_KEY_ENTRY), "")
 
 
 if __name__ == "__main__":

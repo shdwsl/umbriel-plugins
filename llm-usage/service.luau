@@ -86,6 +86,7 @@ local function defaultSettings()
     enable_codex = boolConfig("enable_codex", true),
     enable_synthetic = boolConfig("enable_synthetic", true),
     enable_google = boolConfig("enable_google", true),
+    enable_opencode_go = boolConfig("enable_opencode_go", true),
     enable_openrouter = boolConfig("enable_openrouter", true),
   }
 end
@@ -121,6 +122,9 @@ local function loadSettings()
         end
         if type(saved.enable_google) == "boolean" then
           cfg.enable_google = saved.enable_google
+        end
+        if type(saved.enable_opencode_go) == "boolean" then
+          cfg.enable_opencode_go = saved.enable_opencode_go
         end
         if type(saved.enable_openrouter) == "boolean" then
           cfg.enable_openrouter = saved.enable_openrouter
@@ -160,6 +164,9 @@ local function enabledProviders()
   end
   if settings.enable_google then
     table.insert(list, "google")
+  end
+  if settings.enable_opencode_go then
+    table.insert(list, "opencode_go")
   end
   if settings.enable_openrouter then
     table.insert(list, "openrouter")
@@ -415,6 +422,9 @@ local function applyIncomingSettings(incoming)
   if type(incoming.enable_google) == "boolean" then
     settings.enable_google = incoming.enable_google
   end
+  if type(incoming.enable_opencode_go) == "boolean" then
+    settings.enable_opencode_go = incoming.enable_opencode_go
+  end
   if type(incoming.enable_openrouter) == "boolean" then
     settings.enable_openrouter = incoming.enable_openrouter
   end
@@ -494,7 +504,7 @@ local function handleAction(cmd)
     req.target = cmd.target or "codex"
   elseif cmd.action == "save_proxy_password" then
     req.password = tostring(cmd.password or "")
-  elseif cmd.action == "save_openrouter_key" then
+  elseif cmd.action == "save_openrouter_key" or cmd.action == "save_opencode_go_key" then
     req.apiKey = tostring(cmd.apiKey or "")
   end
 
@@ -524,10 +534,14 @@ local function handleAction(cmd)
       return
     end
     publishPanelStatus(false, parsed.ok == true, parsed.message or "")
-    if parsed.ok == true and (cmd.action == "save_proxy_password" or cmd.action == "save_openrouter_key" or cmd.action == "clear_openrouter_key" or cmd.action == "codex_forget_login") then
+    if parsed.ok == true and (cmd.action == "save_proxy_password" or cmd.action == "save_openrouter_key" or cmd.action == "clear_openrouter_key" or cmd.action == "save_opencode_go_key" or cmd.action == "clear_opencode_go_key" or cmd.action == "codex_forget_login") then
       if cmd.action == "codex_forget_login" then
         cancelCodexAuth("")
         lastProviders["codex"] = nil
+      elseif cmd.action == "clear_opencode_go_key" then
+        lastProviders["opencode_go"] = nil
+      elseif cmd.action == "clear_openrouter_key" then
+        lastProviders["openrouter"] = nil
       end
       refreshAll()
     end

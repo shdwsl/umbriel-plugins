@@ -1,16 +1,18 @@
-"""Usage snapshot parsers for Codex, Synthetic, Google AI Pro (agy), and OpenRouter.
+"""Usage snapshot parsers for Codex, Synthetic, Google AI Pro (agy), OpenCode Go, and OpenRouter.
 
-Ported 1:1 from kde-ai-usage-widget/src/*provider.cpp.
+Ported 1:1 from kde-ai-usage-widget/src/*provider.cpp, with OpenCode Go support added.
 """
 
 from __future__ import annotations
 
 import math
+import time
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
 CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 SYNTHETIC_USAGE_URL = "https://api.synthetic.new/v2/quotas"
+OPENCODE_GO_USAGE_URL = "https://opencode.ai/inference/go/v1/usage"
 GOOGLE_TEST_URL = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
 OPENROUTER_USAGE_URL = "https://openrouter.ai/api/v1/credits"
 
@@ -347,6 +349,68 @@ def parse_google(payload: Mapping[str, Any]) -> dict[str, Any]:
                     }
                 )
     return {"provider": "google", "title": "Google AI Pro", "plan": "Google AI (agy)", "windows": windows}
+
+
+# ---------------------------------------------------------------------------
+# OpenCode Go
+# ---------------------------------------------------------------------------
+
+def _opencode_go_usage_container(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    usage = payload.get("usage")
+    return usage if isinstance(usage, Mapping) else payload
+
+
+def is_opencode_go_usage_payload(payload: Mapping[str, Any]) -> bool:
+    container = _opencode_go_usage_container(payload)
+    return any(isinstance(container.get(key), Mapping) for key in ("rolling", "weekly", "monthly"))
+
+
+def parse_opencode_go(payload: Mapping[str, Any]) -> dict[str, Any]:
+    windows: list[dict[str, Any]] = []
+    container = _opencode_go_usage_container(payload)
+    specs = (
+        ("rolling", "opencode_go/rolling", "5 ч", 5 * 3600),
+        ("weekly", "opencode_go/weekly", "Неделя", 7 * 86400),
+        ("monthly", "opencode_go/monthly", "Месяц", 30 * 86400),
+    )
+    for key, win_id, label, window_seconds in specs:
+        entry = container.get(key)
+        if not isinstance(entry, Mapping):
+            continue
+        status = str(entry.get("status") or "").strip().lower()
+        used = _finite_number(entry.get("percent"))
+        if used is None:
+            used = _finite_number(entry.get("usagePercent"))
+        if used is None and status == "rate-limited":
+            used = 100.0
+        if used is None:
+            continue
+
+        reset_at = _parse_iso_epoch(entry.get("resetsAt"), min_epoch=EPOCH_2000)
+        if reset_at == 0:
+            reset_at = _parse_iso_epoch(entry.get("resets_at"), min_epoch=EPOCH_2000)
+        if reset_at == 0:
+            reset_in_sec = _finite_number(entry.get("resetInSec"))
+            if reset_in_sec is not None and reset_in_sec > 0:
+                reset_at = int(time.time()) + int(reset_in_sec)
+
+        windows.append(
+            {
+                "id": win_id,
+                "feature": "opencode_go",
+                "label": label,
+                "remaining": _clamp(100.0 - used),
+                "displayValue": "",
+                "windowSeconds": window_seconds,
+                "resetAt": reset_at,
+                "resetLabel": "Сброс",
+                "resetIsFull": True,
+                "hasReset": True,
+                "detail": "Лимит исчерпан" if status == "rate-limited" else "",
+            }
+        )
+
+    return {"provider": "opencode_go", "title": "OpenCode Go", "plan": "Go", "windows": windows}
 
 
 # ---------------------------------------------------------------------------
