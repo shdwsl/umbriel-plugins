@@ -18,13 +18,13 @@ dependencies = ["gh", "gt", "xdg-open"]
 [[plugin]]
 id = "shdwsl/llm-usage"
 name = "LLM Usage"
-version = "0.1.0"
-updated_at = 1797579271
-added_at = 1797579271
+version = "0.2.0"
+updated_at = 1798028487
+added_at = 1798028487
 author = "shdwsl"
 license = "MIT"
 icon = "gauge"
-description = "Unified desktop widget for Codex, Synthetic, Google AI Pro, and OpenRouter remaining limits over mandatory HTTP/SOCKS5 proxy."
+description = "Unified desktop widget for Codex, Synthetic, Google AI Pro, OpenCode Go, and OpenRouter remaining limits over mandatory HTTP/SOCKS5 proxy."
 plugin_api = 43
 tags = ["desktop", "ai", "proxy", "utility"]
 dependencies = ["python3"]
